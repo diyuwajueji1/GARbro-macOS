@@ -26,10 +26,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Composition;
+using System.Formats.Nrbf;
 using System.IO;
 using System.Linq;
-using System.Runtime.Serialization;
-using System.Runtime.Serialization.Formatters.Binary;
 
 namespace GameRes.Formats.Unity
 {
@@ -52,8 +51,7 @@ namespace GameRes.Formats.Unity
                 return null;
             using (var inf = VFS.OpenStream (inf_name))
             {
-                var bin = new BinaryFormatter { Binder = new SpTypeBinder() };
-                var list = bin.Deserialize (inf) as List<LinkerInfo>;
+                var list = ReadLinkerInfoList (inf);
                 if (null == list || 0 == list.Count)
                     return null;
                 var base_name = Path.GetFileNameWithoutExtension (file.Name);
@@ -68,6 +66,44 @@ namespace GameRes.Formats.Unity
                 return new ArcFile (file, this, dir);
             }
         }
+        /// <summary>
+        /// Safely decodes SpVM INF.bytes NRBF payload using System.Formats.Nrbf
+        /// without invoking BinaryFormatter on untrusted game files.
+        /// </summary>
+        private static List<LinkerInfo> ReadLinkerInfoList (Stream inf)
+        {
+            var root = NrbfDecoder.Decode (inf) as ClassRecord;
+            if (root == null || !root.TypeName.FullName.StartsWith ("System.Collections.Generic.List`1", StringComparison.Ordinal))
+                return null;
+            int size = root.HasMember ("_size") ? Convert.ToInt32 (root.GetRawValue ("_size")) : 0;
+            if (size <= 0 || !root.HasMember ("_items"))
+                return null;
+            var itemsRec = root.GetRawValue ("_items") as ArrayRecord;
+            if (itemsRec == null)
+                return null;
+            var rawItems = itemsRec.GetArray (typeof(object[]));
+            int count = Math.Min (size, rawItems.Length);
+            var list = new List<LinkerInfo> (count);
+            for (int i = 0; i < count; ++i)
+            {
+                if (rawItems.GetValue (i) is not ClassRecord rec)
+                    continue;
+                string name = null;
+                int offset = 0, len = 0;
+                foreach (var member in rec.MemberNames)
+                {
+                    if (member.Contains ("name", StringComparison.OrdinalIgnoreCase))
+                        name = rec.GetRawValue (member) as string;
+                    else if (member.Contains ("offset", StringComparison.OrdinalIgnoreCase))
+                        offset = Convert.ToInt32 (rec.GetRawValue (member));
+                    else if (member.Contains ("size", StringComparison.OrdinalIgnoreCase))
+                        len = Convert.ToInt32 (rec.GetRawValue (member));
+                }
+                if (!string.IsNullOrEmpty (name))
+                    list.Add (new LinkerInfo { name = name, offset = offset, size = len });
+            }
+            return list;
+        }
     }
 
     [Serializable]
@@ -76,21 +112,5 @@ namespace GameRes.Formats.Unity
         public string   name { get; set; }
         public int    offset { get; set; }
         public int      size { get; set; }
-    }
-
-    internal class SpTypeBinder : SerializationBinder
-    {
-        public override Type BindToType (string assemblyName, string typeName)
-        {
-            if ("Assembly-CSharp" == assemblyName && "SpVM.Library.LinkerInfo" == typeName)
-            {
-                return typeof(LinkerInfo);
-            }
-            if (assemblyName.StartsWith ("mscorlib,") && typeName.StartsWith ("System.Collections.Generic.List`1[[SpVM.Library.LinkerInfo"))
-            {
-                return typeof(List<LinkerInfo>);
-            }
-            return null;
-        }
     }
 }

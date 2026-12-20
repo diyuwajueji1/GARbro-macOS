@@ -135,7 +135,7 @@ namespace GameRes.Formats.Will
                 if (string.IsNullOrEmpty (root))
                     return null;
                 uint serial;
-                if (!GetVolumeInformation (root, IntPtr.Zero, 0, out serial,
+                if (!OperatingSystem.IsWindows() || !GetVolumeInformation (root, IntPtr.Zero, 0, out serial,
                                            IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0))
                     return null;
                 passkey = string.Format ("{0:x4}{1}", serial, (int)serial);

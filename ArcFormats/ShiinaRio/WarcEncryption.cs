@@ -585,11 +585,17 @@ namespace GameRes.Formats.ShiinaRio
 
             public SYSTEMTIME (FILETIME ft)
             {
-                FileTimeToSystemTime (ref ft, out this);
+                long ticks = ((long)ft.DateTimeHigh << 32) | ft.DateTimeLow;
+                var dt = DateTime.FromFileTimeUtc (ticks);
+                Year = (ushort)dt.Year;
+                Month = (ushort)dt.Month;
+                DayOfWeek = (ushort)dt.DayOfWeek;
+                Day = (ushort)dt.Day;
+                Hour = (ushort)dt.Hour;
+                Minute = (ushort)dt.Minute;
+                Second = (ushort)dt.Second;
+                Milliseconds = (ushort)dt.Millisecond;
             }
-
-            [DllImport ("kernel32.dll", CallingConvention = CallingConvention.Winapi, SetLastError = true)]
-            static extern bool FileTimeToSystemTime (ref FILETIME lpFileTime, out SYSTEMTIME lpSystemTime);
         }
 
         uint NextRand ()

@@ -29,7 +29,7 @@ using System.ComponentModel.Composition;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.Serialization.Formatters.Binary;
+using GameRes.MacCompat.Serialization;
 using GameRes.Utility;
 
 namespace GameRes.Formats.YaneSDK
@@ -189,8 +189,8 @@ namespace GameRes.Formats.YaneSDK
                 var scheme_file = Path.Combine (dir, SchemeFileName);
                 using (var input = File.OpenRead (scheme_file))
                 {
-                    var bin = new BinaryFormatter();
-                    return (HibikiScheme)bin.Deserialize (input);
+                    var deserializer = new SafeNrbfDeserializer (new[] { typeof(HDatOpener).Assembly, typeof(FormatCatalog).Assembly });
+                    return (deserializer.Deserialize (input) as HibikiScheme) ?? new HibikiScheme();
                 }
             }
             catch (Exception X)

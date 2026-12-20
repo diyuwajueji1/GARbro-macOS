@@ -33,7 +33,13 @@ namespace GameRes
 {
     public static class Encodings
     {
-        public static readonly Encoding cp932 = Encoding.GetEncoding (932);
+        public static readonly Encoding cp932;
+
+        static Encodings ()
+        {
+            Encoding.RegisterProvider (CodePagesEncodingProvider.Instance);
+            cp932 = Encoding.GetEncoding (932);
+        }
 
         public static Encoding WithFatalFallback (this Encoding enc)
         {
@@ -86,44 +92,20 @@ namespace GameRes
     {
         unsafe public static byte* GetPointer (this MemoryMappedViewAccessor view, long offset)
         {
-            var num = offset % info.dwAllocationGranularity;
             byte* ptr = null;
             view.SafeMemoryMappedViewHandle.AcquirePointer (ref ptr);
-            ptr += num;
+            ptr += view.PointerOffset;
             return ptr;
-        }
-
-        [DllImport("kernel32.dll", SetLastError = false)]
-        internal static extern void GetSystemInfo (ref SYSTEM_INFO lpSystemInfo);
-
-        [StructLayout (LayoutKind.Sequential)]
-        internal struct SYSTEM_INFO
-        {
-            internal int dwOemId;
-            internal int dwPageSize;
-            internal IntPtr lpMinimumApplicationAddress;
-            internal IntPtr lpMaximumApplicationAddress;
-            internal IntPtr dwActiveProcessorMask;
-            internal int dwNumberOfProcessors;
-            internal int dwProcessorType;
-            internal int dwAllocationGranularity;
-            internal short wProcessorLevel;
-            internal short wProcessorRevision;
-        }
-
-        static SYSTEM_INFO info;
-
-        static MappedViewExtension()
-        {
-            GetSystemInfo (ref info);
         }
     }
 
     public class ArcView : IDisposable
     {
         private MemoryMappedFile    m_map;
+        private FileStream          m_backing_stream;
 
         public const long           PageSize = 4096;
+        internal static readonly long MapWindowSize = Math.Max (PageSize, Environment.SystemPageSize);
         public long                 MaxOffset { get; private set; }
         public Frame                View { get; private set; }
         public string               Name { get; private set; }
@@ -150,8 +132,15 @@ namespace GameRes
 
         private void InitFromFileStream (FileStream fs, uint length)
         {
+            long effectiveLength = length > 0 ? length : fs.Length;
+            MaxOffset = effectiveLength;
+            if (effectiveLength == 0)
+            {
+                View = new Frame (this);
+                return;
+            }
             m_map = MemoryMappedFile.CreateFromFile (fs, null, length,
-                MemoryMappedFileAccess.Read, null, HandleInheritability.None, true);
+                MemoryMappedFileAccess.Read, HandleInheritability.None, true);
             try {
                 View = new Frame (this);
             } catch {
@@ -162,41 +151,42 @@ namespace GameRes
 
         private void InitFromStream (Stream input, uint length)
         {
-            m_map = MemoryMappedFile.CreateNew (null, length, MemoryMappedFileAccess.ReadWrite,
-                MemoryMappedFileOptions.None, null, HandleInheritability.None);
+            if (length == 0)
+            {
+                MaxOffset = 0;
+                View = new Frame (this);
+                return;
+            }
+            string tmpPath = Path.Combine (Path.GetTempPath(), "garbro-arcview-" + Guid.NewGuid().ToString ("N") + ".tmp");
+            m_backing_stream = new FileStream (tmpPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 65536, FileOptions.DeleteOnClose);
             try
             {
-                using (var view = m_map.CreateViewAccessor (0, length, MemoryMappedFileAccess.Write))
+                var buffer = new byte[81920];
+                uint total = 0;
+                while (total < length)
                 {
-                    var buffer = new byte[81920];
-                    unsafe
-                    {
-                        byte* ptr = view.GetPointer (0);
-                        try
-                        {
-                            uint total = 0;
-                            while (total < length)
-                            {
-                                int read = input.Read (buffer, 0, buffer.Length);
-                                if (0 == read)
-                                    break;
-                                read = (int)Math.Min (read, length-total);
-                                Marshal.Copy (buffer, 0, (IntPtr)(ptr+total), read);
-                                total += (uint)read;
-                            }
-                            MaxOffset = total;
-                        }
-                        finally
-                        {
-                            view.SafeMemoryMappedViewHandle.ReleasePointer();
-                        }
-                    }
+                    int toRead = (int)Math.Min (buffer.Length, length - total);
+                    int read = input.Read (buffer, 0, toRead);
+                    if (0 == read)
+                        break;
+                    m_backing_stream.Write (buffer, 0, read);
+                    total += (uint)read;
+                }
+                m_backing_stream.Flush();
+                MaxOffset = total;
+                if (total > 0)
+                {
+                    m_map = MemoryMappedFile.CreateFromFile (m_backing_stream, null, total,
+                        MemoryMappedFileAccess.Read, HandleInheritability.None, true);
                 }
                 View = new Frame (this);
-            } 
+            }
             catch
             {
-                m_map.Dispose();
+                m_map?.Dispose();
+                m_map = null;
+                m_backing_stream?.Dispose();
+                m_backing_stream = null;
                 throw;
             }
         }
@@ -244,11 +234,13 @@ namespace GameRes
             {
                 if (disposing)
                 {
-                    View.Dispose();
-                    m_map.Dispose();
+                    View?.Dispose();
+                    m_map?.Dispose();
+                    m_backing_stream?.Dispose();
                 }
                 disposed = true;
                 m_map = null;
+                m_backing_stream = null;
             }
         }
         #endregion
@@ -268,18 +260,24 @@ namespace GameRes
             {
                 m_arc = arc;
                 m_offset = 0;
-                m_size = (uint)Math.Min (ArcView.PageSize, m_arc.MaxOffset);
-                m_view = m_arc.CreateViewAccessor (m_offset, m_size);
-                unsafe { m_mem = m_view.GetPointer (m_offset); }
+                m_size = (uint)Math.Min (ArcView.MapWindowSize, m_arc.MaxOffset);
+                if (m_size > 0)
+                {
+                    m_view = m_arc.CreateViewAccessor (m_offset, m_size);
+                    unsafe { m_mem = m_view.GetPointer (m_offset); }
+                }
             }
 
             public Frame (Frame other)
             {
                 m_arc = other.m_arc;
                 m_offset = 0;
-                m_size = (uint)Math.Min (ArcView.PageSize, m_arc.MaxOffset);
-                m_view = m_arc.CreateViewAccessor (m_offset, m_size);
-                unsafe { m_mem = m_view.GetPointer (m_offset); }
+                m_size = (uint)Math.Min (ArcView.MapWindowSize, m_arc.MaxOffset);
+                if (m_size > 0)
+                {
+                    m_view = m_arc.CreateViewAccessor (m_offset, m_size);
+                    unsafe { m_mem = m_view.GetPointer (m_offset); }
+                }
             }
 
             public Frame (ArcView arc, long offset, uint size)
@@ -287,26 +285,36 @@ namespace GameRes
                 m_arc = arc;
                 m_offset = Math.Min (offset, m_arc.MaxOffset);
                 m_size = (uint)Math.Min (size, m_arc.MaxOffset-m_offset);
-                m_view = m_arc.CreateViewAccessor (m_offset, m_size);
-                unsafe { m_mem = m_view.GetPointer (m_offset); }
+                if (m_size > 0)
+                {
+                    m_view = m_arc.CreateViewAccessor (m_offset, m_size);
+                    unsafe { m_mem = m_view.GetPointer (m_offset); }
+                }
             }
 
             public uint Reserve (long offset, uint size)
             {
-                if (offset < m_offset || offset+size > m_offset+m_size)
+                if (m_arc.MaxOffset == 0)
+                    return 0;
+                if (offset < m_offset || offset+size > m_offset+m_size || null == m_view)
                 {
                     if (offset > m_arc.MaxOffset)
                         throw new ArgumentOutOfRangeException ("offset", "Too large offset specified for memory mapped file view.");
                     if (disposed)
                         throw new ObjectDisposedException (null);
-                    if (size < ArcView.PageSize)
-                        size = (uint)ArcView.PageSize;
+                    if (size < ArcView.MapWindowSize)
+                        size = (uint)ArcView.MapWindowSize;
                     if (size > m_arc.MaxOffset-offset)
                         size = (uint)(m_arc.MaxOffset-offset);
+                    if (size == 0)
+                        return 0;
                     var old_view = m_view;
                     m_view = m_arc.CreateViewAccessor (offset, size);
-                    old_view.SafeMemoryMappedViewHandle.ReleasePointer();
-                    old_view.Dispose();
+                    if (null != old_view)
+                    {
+                        old_view.SafeMemoryMappedViewHandle.ReleasePointer();
+                        old_view.Dispose();
+                    }
                     m_offset = offset;
                     m_size = size;
                     unsafe { m_mem = m_view.GetPointer (m_offset); }

@@ -30,8 +30,8 @@ using System.ComponentModel.Composition.Hosting;
 using System.IO;
 using System.Linq;
 using GameRes.Collections;
-using System.Runtime.Serialization.Formatters.Binary;
 using GameRes.Compression;
+using GameRes.MacCompat.Serialization;
 using System.Threading;
 
 namespace GameRes
@@ -84,7 +84,8 @@ namespace GameRes
 
         private FormatCatalog ()
         {
-            AssemblyLocation = Path.GetDirectoryName (System.Reflection.Assembly.GetExecutingAssembly().Location);
+            var asmLoc = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            AssemblyLocation = !string.IsNullOrEmpty (asmLoc) ? Path.GetDirectoryName (asmLoc) : AppContext.BaseDirectory;
             m_gamedata_dir = new Lazy<string> (() => Path.Combine (AssemblyLocation, "GameData"));
 
             //An aggregate catalog that combines multiple catalogs
@@ -335,14 +336,22 @@ namespace GameRes
                 return;
             using (var zs = new ZLibStream (input, CompressionMode.Decompress, true))
             {
-                var bin = new BinaryFormatter();
-                var db = (SchemeDataBase)bin.Deserialize (zs);
+                var allowedAssemblies = Formats.Select (f => f.GetType().Assembly)
+                    .Append (typeof(FormatCatalog).Assembly)
+                    .Distinct();
+                var deserializer = new SafeNrbfDeserializer (allowedAssemblies);
+                var db = deserializer.Deserialize (zs) as SchemeDataBase;
+                if (null == db)
+                    throw new FormatException ("Failed to decode scheme database payload.");
 
-                foreach (var format in Formats)
+                if (db.SchemeMap != null)
                 {
-                    ResourceScheme scheme;
-                    if (db.SchemeMap.TryGetValue (format.Tag, out scheme))
-                        format.Scheme = scheme;
+                    foreach (var format in Formats)
+                    {
+                        ResourceScheme scheme;
+                        if (db.SchemeMap.TryGetValue (format.Tag, out scheme) && scheme != null)
+                            format.Scheme = scheme;
+                    }
                 }
                 CurrentSchemeVersion = db.Version;
                 if (db.GameMap != null)
@@ -352,30 +361,12 @@ namespace GameRes
 
         public void SerializeScheme (Stream output)
         {
-            var db = new SchemeDataBase {
-                Version = CurrentSchemeVersion,
-                SchemeMap = new Dictionary<string, ResourceScheme>(),
-                GameMap = m_game_map,
-            };
-            foreach (var format in Formats)
-            {
-                var scheme = format.Scheme;
-                if (null != scheme)
-                    db.SchemeMap[format.Tag] = scheme;
-            }
-            SerializeScheme (output, db);
+            throw new NotSupportedException ("Legacy BinaryFormatter scheme serialization is disabled for security; use JSON export.");
         }
 
         public void SerializeScheme (Stream output, SchemeDataBase db)
         {
-            using (var writer = new BinaryWriter (output, System.Text.Encoding.UTF8, true))
-            {
-                writer.Write (SchemeID.ToCharArray());
-                writer.Write (db.Version);
-            }
-            var bin = new BinaryFormatter();
-            using (var zs = new ZLibStream (output, CompressionMode.Compress, true))
-                bin.Serialize (zs, db);
+            throw new NotSupportedException ("Legacy BinaryFormatter scheme serialization is disabled for security; use JSON export.");
         }
 
         public int GetSerializedSchemeVersion (Stream input)

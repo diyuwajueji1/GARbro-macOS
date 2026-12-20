@@ -24,18 +24,51 @@
 //
 
 using System;
+using System.Collections.Generic;
+using System.Formats.Nrbf;
 using System.IO;
-using System.Runtime.Serialization;
-using System.Runtime.Serialization.Formatters.Binary;
 
 namespace GameRes.Gx4Lib
 {
     public class PackageFile
     {
+        /// <summary>
+        /// Safely decodes Unity GX4Lib NRBF index stream using System.Formats.Nrbf
+        /// without invoking BinaryFormatter on untrusted game files.
+        /// </summary>
         public PFHeaders Deserialize (Stream input)
         {
-            var bin = new BinaryFormatter { Binder = new Gx4TypeBinder() };
-            return bin.Deserialize (input) as PFHeaders;
+            var root = NrbfDecoder.Decode (input) as ClassRecord;
+            if (null == root)
+                return null;
+            string fullName = root.TypeName.FullName;
+            PFHeaders result;
+            if (fullName.Contains ("UnityEngine.AudioClip", StringComparison.Ordinal))
+                result = new PFAudioHeaders();
+            else if (fullName.Contains ("UnityEngine.Texture2D", StringComparison.Ordinal))
+                result = new PFImageHeaders();
+            else
+                result = new PFHeaders();
+
+            if (root.HasMember ("headers") && root.GetRawValue ("headers") is ArrayRecord arr)
+            {
+                var raw = arr.GetArray (typeof(object[]));
+                var list = new List<PFHeader> (raw.Length);
+                foreach (var item in raw)
+                {
+                    if (item is not ClassRecord hr)
+                        continue;
+                    var hdr = new PFHeader
+                    {
+                        FileName = hr.HasMember ("FileName") ? hr.GetRawValue ("FileName") as string : null,
+                        readStartBytePos = hr.HasMember ("readStartBytePos") ? Convert.ToInt64 (hr.GetRawValue ("readStartBytePos")) : 0,
+                        ByteLength = hr.HasMember ("ByteLength") ? Convert.ToInt64 (hr.GetRawValue ("ByteLength")) : 0,
+                    };
+                    list.Add (hdr);
+                }
+                result.headers = list.ToArray();
+            }
+            return result;
         }
     }
 
@@ -61,28 +94,5 @@ namespace GameRes.Gx4Lib
     [Serializable]
     public class PFImageHeaders : PFHeaders
     {
-    }
-
-    internal class Gx4TypeBinder : SerializationBinder
-    {
-        public override Type BindToType (string assemblyName, string typeName)
-        {
-            if ("GX4Lib" == assemblyName)
-            {
-                if (typeName.StartsWith ("GX4.PackageFile`1+PFHeaders[["))
-                {
-                    if (0 == string.Compare (typeName, 29, "UnityEngine.AudioClip", 0, 21))
-                        return typeof(PFAudioHeaders);
-                    if (0 == string.Compare (typeName, 29, "UnityEngine.Texture2D", 0, 21))
-                        return typeof(PFImageHeaders);
-                    return typeof(PFHeaders);
-                }
-                else if (typeName.StartsWith ("GX4.PackageFile`1+PFHeader[["))
-                {
-                    return typeof(PFHeader);
-                }
-            }
-            return null;
-        }
     }
 }

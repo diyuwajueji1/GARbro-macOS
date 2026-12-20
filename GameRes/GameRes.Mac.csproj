@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>GameRes</AssemblyName>
+    <RootNamespace>GameRes</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>SYSLIB0011;CS0618;CS0649;CS0169;CS0414;CS0162;CS0219</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MacCompat\GameRes.MacCompat.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="ArcFile.cs" />
+    <Compile Include="ArchiveFormat.cs" />
+    <Compile Include="ArcStream.cs" />
+    <Compile Include="ArcView.cs" />
+    <Compile Include="Audio.cs" />
+    <Compile Include="AudioWAV.cs" />
+    <Compile Include="BinaryStream.cs" />
+    <Compile Include="ByteArray.cs" />
+    <Compile Include="Checksum.cs" />
+    <Compile Include="FileSystem.cs" />
+    <Compile Include="FormatCatalog.cs" />
+    <Compile Include="GameRes.cs" />
+    <Compile Include="Image.cs" />
+    <Compile Include="ImageBMP.cs" />
+    <Compile Include="ImageDecoder.cs" />
+    <Compile Include="ImageJPEG.cs" />
+    <Compile Include="ImagePNG.cs" />
+    <Compile Include="ImageTGA.cs" />
+    <Compile Include="ImageTIFF.cs" />
+    <Compile Include="MultiDict.cs" />
+    <Compile Include="Properties/AssemblyInfo.cs" />
+    <Compile Include="Properties/Settings.Designer.cs" />
+    <Compile Include="ResourceSettings.cs" />
+    <Compile Include="ScriptText.cs" />
+    <Compile Include="Properties/Settings.cs" />
+    <Compile Include="Strings/garStrings.Designer.cs" />
+    <Compile Include="StructSerialization.cs" />
+    <Compile Include="Utility.cs" />
+    <Compile Include="ZLibStream.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Strings/garStrings.ja-JP.resx" />
+    <EmbeddedResource Include="Strings/garStrings.ko-KR.resx" />
+    <EmbeddedResource Include="Strings/garStrings.resx" />
+    <EmbeddedResource Include="Strings/garStrings.ru-RU.resx" />
+    <EmbeddedResource Include="Strings/garStrings.zh-Hans.resx" />
+  </ItemGroup>
+</Project>

@@ -109,18 +109,26 @@ namespace GameRes
             set { Directory.SetCurrentDirectory (value); }
         }
 
+        private static string NormalizePhysicalPath (string path)
+        {
+            if (string.IsNullOrEmpty (path))
+                return path;
+            return Path.DirectorySeparatorChar == '/' ? path.Replace ('\\', '/') : path;
+        }
+
         public string CombinePath (string path1, string path2)
         {
-            return Path.Combine (path1, path2);
+            return Path.Combine (NormalizePhysicalPath (path1) ?? "", NormalizePhysicalPath (path2) ?? "");
         }
 
         public string GetDirectoryName (string path)
         {
-            return Path.GetDirectoryName (path);
+            return Path.GetDirectoryName (NormalizePhysicalPath (path));
         }
 
         public Entry FindFile (string filename)
         {
+            filename = NormalizePhysicalPath (filename);
             var attr = File.GetAttributes (filename);
             if ((attr & FileAttributes.Directory) == FileAttributes.Directory)
                 return new SubDirEntry (filename);
@@ -130,7 +138,9 @@ namespace GameRes
 
         public bool FileExists (string filename)
         {
-            return File.Exists (filename);
+            if (string.IsNullOrEmpty (filename))
+                return false;
+            return File.Exists (NormalizePhysicalPath (filename));
         }
 
         public IEnumerable<Entry> GetFiles ()
@@ -152,9 +162,12 @@ namespace GameRes
 
         public IEnumerable<Entry> GetFiles (string pattern)
         {
+            pattern = NormalizePhysicalPath (pattern);
             string path = GetDirectoryName (pattern);
             pattern = Path.GetFileName (pattern);
-            path = CombinePath (CurrentDirectory, path);
+            path = string.IsNullOrEmpty (path) ? CurrentDirectory : CombinePath (CurrentDirectory, path);
+            if (!Directory.Exists (path))
+                yield break;
             var info = new DirectoryInfo (path);
             foreach (var file in info.EnumerateFiles (pattern))
             {
@@ -215,29 +228,74 @@ namespace GameRes
 
         /// <summary>
         /// Create all directories that lead to <paramref name="filename"/>, if any.
+        /// Enforces extraction containment within the current working directory and blocks
+        /// path traversal ("..") or symlink escapes on macOS/Unix.
         /// </summary>
         static public string CreatePath (string filename)
         {
-            string dir = Path.GetDirectoryName (filename);
-            if (!string.IsNullOrEmpty (dir)) // check for malformed filenames
+            if (string.IsNullOrEmpty (filename))
+                throw new InvalidFileName (filename ?? "");
+
+            // Normalize archive-internal separators and strip drive/root prefixes
+            string normalized = filename.Replace ('\\', '/').TrimStart ('/');
+            if (normalized.Length >= 2 && normalized[1] == ':')
+                normalized = normalized.Substring (2).TrimStart ('/');
+
+            var safeSegments = new List<string>();
+            foreach (var rawPart in normalized.Split ('/', StringSplitOptions.RemoveEmptyEntries))
             {
-                string root = Path.GetPathRoot (dir);
-                if (!string.IsNullOrEmpty (root))
-                {
-                    dir = dir.Substring (root.Length); // strip root
-                }
-                string cwd = Directory.GetCurrentDirectory() + Path.DirectorySeparatorChar;
-                dir = Path.GetFullPath (dir);
-                filename = Path.GetFileName (filename);
-                // check whether filename would reside within current directory
-                if (dir.StartsWith (cwd, StringComparison.OrdinalIgnoreCase))
-                {
-                    // path looks legit, create it
-                    Directory.CreateDirectory (dir);
-                    filename = Path.Combine (dir, filename);
-                }
+                if (rawPart == "." || rawPart == "..")
+                    continue;
+                string cleaned = SanitizeSegment (rawPart);
+                if (!string.IsNullOrEmpty (cleaned))
+                    safeSegments.Add (cleaned);
             }
-            return filename;
+            if (safeSegments.Count == 0)
+                throw new InvalidFileName (filename);
+
+            string cwd = Path.GetFullPath (Directory.GetCurrentDirectory());
+            string cwdPrefix = cwd.EndsWith (Path.DirectorySeparatorChar) ? cwd : cwd + Path.DirectorySeparatorChar;
+            string current = cwd;
+
+            for (int i = 0; i < safeSegments.Count - 1; ++i)
+            {
+                string next = Path.GetFullPath (Path.Combine (current, safeSegments[i]));
+                if (!next.StartsWith (cwdPrefix, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidFileName (filename, "Archive entry escapes destination directory.");
+                if (Directory.Exists (next))
+                {
+                    var di = new DirectoryInfo (next);
+                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0 || di.LinkTarget != null)
+                        throw new InvalidFileName (filename, "Refusing to extract through symbolic link directory.");
+                }
+                else
+                {
+                    Directory.CreateDirectory (next);
+                }
+                current = next;
+            }
+
+            string finalPath = Path.GetFullPath (Path.Combine (current, safeSegments[safeSegments.Count - 1]));
+            if (!finalPath.StartsWith (cwdPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidFileName (filename, "Archive entry escapes destination directory.");
+            if (File.Exists (finalPath))
+            {
+                var fi = new FileInfo (finalPath);
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0 || fi.LinkTarget != null)
+                    throw new InvalidFileName (filename, "Refusing to overwrite symbolic link.");
+            }
+            return finalPath;
+        }
+
+        private static string SanitizeSegment (string segment)
+        {
+            var chars = segment.ToCharArray();
+            for (int i = 0; i < chars.Length; ++i)
+            {
+                if (chars[i] == '\0' || chars[i] == '/' || chars[i] == '\\')
+                    chars[i] = '_';
+            }
+            return new string (chars).Normalize (System.Text.NormalizationForm.FormC);
         }
     }
 
@@ -258,6 +316,11 @@ namespace GameRes
             {
                 if (!m_dir.ContainsKey (entry.Name))
                     m_dir.Add (entry.Name, entry);
+                string alt = entry.Name.IndexOf ('\\') >= 0
+                    ? entry.Name.Replace ('\\', '/')
+                    : entry.Name.Replace ('/', '\\');
+                if (alt != entry.Name && !m_dir.ContainsKey (alt))
+                    m_dir.Add (alt, entry);
             }
         }
 
@@ -413,7 +476,7 @@ namespace GameRes
             if (m_dir.TryGetValue (CombinePath (CurrentDirectory, filename), out entry))
                 return entry;
             var dir_name = filename + PathDelimiter;
-            if (m_dir.Keys.Any (n => n.StartsWith (dir_name)))
+            if (m_dir.Keys.Any (n => n.StartsWith (dir_name, StringComparison.OrdinalIgnoreCase)))
                 return new SubDirEntry (filename);
             throw new FileNotFoundException ("Unable to find the specified file.", filename);
         }
@@ -819,7 +882,8 @@ namespace GameRes
             return m_vfs.Top.GetFiles (pattern);
         }
 
-        public static readonly ISet<char> InvalidFileNameChars = new HashSet<char> (Path.GetInvalidFileNameChars());
+        public static readonly ISet<char> InvalidFileNameChars = new HashSet<char> (
+            Path.GetInvalidFileNameChars().Concat (new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }));
 
         public static readonly char[] PathSeparatorChars = { '\\', '/', ':' };
 

@@ -36,8 +36,8 @@ The following third-party components exist inside the upstream GARbro source tre
 ## Scheme Database (`ArcFormats/Resources/Formats.dat`)
 
 - `ArcFormats/Resources/Formats.dat` originates directly from the upstream `morkt/GARbro` repository (distributed under upstream repository terms alongside `ArcFormats`).
-- For `.NET 10` compatibility and security (eliminating runtime `BinaryFormatter` deserialization), this port converts the trusted built-in scheme database into an explicit, inspectable JSON structure (`GameData/formats-db.json`) at build/migration time using safe NRBF parsing (`System.Formats.Nrbf`).
-- Redistribution status of `Formats.dat` / `formats-db.json` inherits upstream `morkt/GARbro` provenance; users repackaging or redistributing game-specific key databases should independently verify compliance with local regulations and upstream terms.
+- For `.NET 10` compatibility and security (eliminating runtime `BinaryFormatter` deserialization), this port parses `GameData/Formats.dat` at runtime using a strict-allowlist NRBF reader (`GameRes.MacCompat.Serialization.SafeNrbfDeserializer` built on `System.Formats.Nrbf`) with `BinaryFormatter` completely disabled.
+- Redistribution status of `Formats.dat` inherits upstream `morkt/GARbro` provenance; users repackaging or redistributing game-specific key databases should independently verify compliance with local regulations and upstream terms.
 
 ## Managed (.NET) Dependencies (All GPL-2.0-only Compatible)
 
@@ -50,8 +50,14 @@ Every managed dependency selected for the macOS port is audited to ensure compat
 | `NVorbis` | MIT | Ogg Vorbis audio decoding |
 | `NAudio.Core` | MIT | Cross-platform WAV/AIFF header & stream parsing |
 | `NLayer` | MIT | Pure C# MPEG Layer 1/2/3 (MP3) decoding |
-| `Concentus` & `Concentus.Oggfile` (when `ArcExtra` enabled) | BSD-3-Clause | Pure C# Opus audio decoding |
-| `ZstdSharp.Port` (when `ArcExtra` enabled) | MIT | Pure C# Zstandard decompression |
+| `Concentus` (1.1.7) & `Concentus.Oggfile` (1.0.4) | BSD-3-Clause | Pure C# Ogg/Opus audio decoding (`ArcExtra`) |
+| `ZstdSharp.Port` (0.8.5) | MIT | Pure C# Zstandard decompression for SakanaGL archives (`ArcExtra`) |
+
+### Omitted Windows-Only Upstream Experimental Handlers
+
+- `Experimental/Cabinet/ArcCAB.cs`: Relies on Windows-native `cabinet.dll` via `Microsoft.Deployment.Compression.Cab`; omitted in `Experimental/Experimental.Mac.csproj`.
+- `Experimental/CellWorks/ArcDB.cs`: Relies on `System.Data.SQLite` Windows CryptoAPI/SEE encrypted database support (`SetPassword`); omitted in `Experimental/Experimental.Mac.csproj`.
+- `Experimental/WebP/ImageWEBP.cs`: Ported to macOS native `ImageIO` (`public.webp`), removing the bundled Windows `libwebp.dll` binary dependency.
 
 ## Native macOS Frameworks & External Tools
 

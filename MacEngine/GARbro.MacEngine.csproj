@@ -20,6 +20,7 @@
     <ProjectReference Include="..\GameRes\GameRes.Mac.csproj" />
     <ProjectReference Include="..\ArcFormats\ArcFormats.Mac.csproj" />
     <ProjectReference Include="..\Legacy\Legacy.Mac.csproj" />
+    <ProjectReference Include="..\Experimental\Experimental.Mac.csproj" />
   </ItemGroup>
 
   <ItemGroup>

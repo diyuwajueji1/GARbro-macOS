@@ -1,67 +1,76 @@
-GARbro
-======
+# GARbro for macOS
 
-Visual Novels resource browser.
+[简体中文](README.zh-CN.md) · [Releases](https://github.com/diyuwajueji1/GARbro-macOS/releases) · [Issues](https://github.com/diyuwajueji1/GARbro-macOS/issues)
 
-Requires .NET Framework v4.6 or newer (https://www.microsoft.com/net)
+GARbro for macOS is an unofficial port of [morkt/GARbro](https://github.com/morkt/GARbro) for Apple silicon. It supports browsing, extracting and creating visual novel resource archives. The native app uses SwiftUI and AppKit. It shares its C# format handlers with the `garbro-cli` command-line tool.
 
-[Supported formats](https://morkt.github.io/GARbro/supported.html)
+## Installation
 
-[Download latest release](https://github.com/morkt/GARbro/releases)
+Requires macOS 14 or later on Apple silicon (arm64). [CI](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml) runs on macOS 15. macOS 14 remains untested.
 
-Operation
----------
+Both [release packages](https://github.com/diyuwajueji1/GARbro-macOS/releases) include the .NET runtime.
 
-Browse through the file system to a file of interest.  If you think it's an
-archive, try to 'enter' inside by pressing 'Enter' on it.  If GARbro
-recognizes format its contents will be displayed just like regular file
-system.  Some archives are encrypted, so you will be asked for credentials or
-a supposed game title.  If game is not listed among presented options then
-most likely archive could not be opened by current GARbro version.
+| Package | Installation |
+| --- | --- |
+| `.dmg` | Drag `GARbro.app` to Applications. The app includes `garbro-cli`. |
+| `.tar.gz` | Extract the standalone CLI and keep the executable and its supporting files together. |
 
-Files could be extracted from archives by pressing 'F4', with all images and
-audio converted to common formats in the process, of course if game format
-itself is recognized.
+Alpha builds are ad hoc signed and have not been notarized by Apple. macOS may block the first launch.
 
-When displaying file system contents GARbro assigns types to files based on
-their names extension (so it's not always correct).  If types are misapplied,
-it could be changed by selecting files and assigning type manually via context
-menu 'Assign file type'.
+## Features
 
-GUI Hotkeys
------------
+- Browse nested archives and extract individual files or directories.
+- Preview images, play audio and inspect scripts as text or hexadecimal data. Text encodings include Shift-JIS (CP932), GBK, Big5 and UTF-8.
+- Convert images to PNG, BMP, TGA, JPEG or TIFF and audio to WAV or Ogg Vorbis (mono or stereo).
+- Create archives with format-specific options. Use `garbro-cli formats --type archive --writable` to list the available formats.
 
-<table>
-<tr><td><kbd>Enter</kbd></td><td>                   Try to open selected file as archive -OR- playback audio file</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>PgDn</kbd></td><td>    Try to open selected file as archive</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>       Open current folder in Windows Explorer</td></tr>
-<tr><td><kbd>Backspace</kbd></td><td>               Go back</td></tr>
-<tr><td><kbd>Alt</kbd>+<kbd>&rarr;</kbd></td><td>   Go forward</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>PgUp</kbd></td><td>    Go to parent directory</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>       Choose file to open as archive</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>       Select all files</td></tr>
-<tr><td><kbd>Space</kbd></td><td>                   Select next file</td></tr>
-<tr><td><kbd>Numpad +</kbd></td><td>                Select files matching specified mask</td></tr>
-<tr><td><kbd>F3</kbd></td><td>                      Create archive</td></tr>
-<tr><td><kbd>F4</kbd></td><td>                      Extract selected files</td></tr>
-<tr><td><kbd>F5</kbd></td><td>                      Refresh view</td></tr>
-<tr><td><kbd>F6</kbd></td><td>                      Convert selected files</td></tr>
-<tr><td><kbd>Delete</kbd></td><td>                  Delete selected files</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>H</kbd></td><td>       Fit window to a displayed image</td></tr>
-<tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td>   Hide menu bar</td></tr>
-<tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>   Hide tool bar</td></tr>
-<tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>   Hide status bar</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>       Toggle scaling of large images</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td>       Exit</td></tr>
-</table>
+WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr/local/bin/ffmpeg`. For other installations, set `GARBRO_FFMPEG` to the absolute path of the executable.
 
-Author
-------
+The [upstream format list](https://morkt.github.io/GARbro/supported.html) describes the Windows version. On macOS, regression tests cover archive creation and byte-for-byte extraction for XP3, ZIP, RPA, NSA, SAR and YPF. Compatibility may vary by game.
 
-Written by [morkt](https://github.com/morkt/GARbro) under [MIT License](https://github.com/morkt/GARbro/blob/master/LICENSE).
+## Command line
 
-Korean translation by [mireado](https://github.com/mireado), [overworks](https://github.com/overworks)
+```sh
+cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
-Simplified Chinese translation by [elasticblitz](https://github.com/elasticblitz), [PeratX](https://github.com/PeratX) and [taroxd](https://github.com/taroxd)
+"$cli" status
+"$cli" formats --type archive --writable
+"$cli" list game.zip --json
+"$cli" extract game.zip -o scripts --filter '*.ks'
+"$cli" convert music.wav -o music.ogg
+"$cli" create output.zip --format ZIP ./assets
+```
 
-Japanese translation by [haniwa55](https://github.com/haniwa55)
+`extract` resolves relative paths from the current working directory and skips existing files unless `--overwrite` is set. A filter with no matches writes no files. With `--flat`, duplicate filenames receive a numeric suffix.
+
+`create` replaces the destination only after a successful write. Canceling the operation or encountering a write error leaves the existing archive intact.
+
+For JSON-RPC clients using `--server`, `extract` requires the current directory listing's `sessionId`. Omit `entries` to extract the entire directory. An empty array selects no files.
+
+## Build and test
+
+The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3 and the .NET 10 SDK. The build script checks `.dotnet/dotnet` in the repository before searching `PATH`. Set `DOTNET_BIN` to override the SDK path.
+
+```sh
+./scripts/build-macos.sh
+./scripts/test-macos.sh
+./scripts/package-release.sh local
+```
+
+The build produces `dist/GARbro.app` and `dist/engine/garbro-cli`. The packaging script recreates `dist/release/` with the DMG, CLI archive and SHA-256 checksums.
+
+The macOS sources are in [MacApp](MacApp/) and [MacEngine](MacEngine/). The [original GUI](GUI/) and `GARbro.sln` target Windows.
+
+## Reporting issues
+
+Include the game title, archive extension, macOS and GARbro versions, steps to reproduce and any error messages in the [issue report](https://github.com/diyuwajueji1/GARbro-macOS/issues). If available, include the result from the Windows version. Omit game assets, passwords and personal paths.
+
+## License and credits
+
+The macOS port is licensed under [GNU GPL version 2 only](LICENSE) (`GPL-2.0-only`). This port started from [GARbro at `b09ee457`](https://github.com/morkt/GARbro/tree/b09ee4570ccb1daf6ac56710ee8934dc0b8baeb0), © 2014–2020 morkt. See the [original MIT notice](LICENSE-UPSTREAM-MIT) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+Thanks to the original GARbro translators.
+
+- Japanese — [haniwa55](https://github.com/haniwa55)
+- Korean — [mireado](https://github.com/mireado), [overworks](https://github.com/overworks)
+- Simplified Chinese — [elasticblitz](https://github.com/elasticblitz), [PeratX](https://github.com/PeratX), [taroxd](https://github.com/taroxd)

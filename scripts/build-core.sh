@@ -39,7 +39,7 @@ if [[ "$MODE" == "publish" ]]; then
         -p:PublishSingleFile=false \
         -p:PublishTrimmed=false \
         -p:PublishAot=false \
-        "${EXTRA_FLAGS[@]}" \
+        ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \
         -o "$OUT_DIR" \
         -m:1 -nr:false /p:UseSharedCompilation=false
     rm -f "$OUT_DIR/createdump"
@@ -50,6 +50,6 @@ else
     "$DOTNET_BIN" build "$ENGINE_PROJ" \
         -c "$CONFIG" \
         -r "$RID" \
-        "${EXTRA_FLAGS[@]}" \
+        ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \
         -m:1 -nr:false /p:UseSharedCompilation=false
 fi

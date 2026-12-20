@@ -123,11 +123,23 @@ namespace GameRes.Formats.Sakana
         internal static byte[] UnpackZstd (byte[] data)
         {
             int unpacked_size = BigEndian.ToInt32 (data, 0);
+#if GARBRO_MACOS
+            using (var dec = new ZstdSharp.Decompressor())
+            {
+                var packed = new ReadOnlySpan<byte> (data, 4, data.Length - 4);
+                var output = new byte[unpacked_size];
+                int written = dec.Unwrap (packed, output);
+                if (written != unpacked_size)
+                    Array.Resize (ref output, written);
+                return output;
+            }
+#else
             using (var dec = new ZstdNet.Decompressor())
             {
                 var packed = new ArraySegment<byte> (data, 4, data.Length - 4);
                 return dec.Unwrap (packed, unpacked_size);
             }
+#endif
         }
 
         internal static void DecryptData (byte[] data, uint key_lo, uint key_hi)

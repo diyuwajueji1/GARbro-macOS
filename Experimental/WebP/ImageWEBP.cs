@@ -141,6 +141,17 @@ namespace GameRes.Formats.Google
 
         public override ImageData Read (IBinaryStream stream, ImageMetaData info)
         {
+#if GARBRO_MACOS
+            stream.Position = 0;
+            var frames = GameRes.MacCompat.Imaging.ImageIOBridge.DecodeFrames (stream.AsStream, BitmapCreateOptions.IgnoreColorProfile);
+            if (null == frames || 0 == frames.Count)
+                throw new InvalidFormatException ("WebP image decoder failed.");
+            BitmapSource bitmap = frames[0];
+            if (bitmap.Format != PixelFormats.Bgra32)
+                bitmap = new FormatConvertedBitmap (bitmap, PixelFormats.Bgra32, null, 0);
+            bitmap.Freeze();
+            return new ImageData (bitmap, info);
+#else
             LibWebPLoader.Load();
             var input = stream.ReadBytes ((int)stream.Length);
             var bitmap = new WriteableBitmap ((int)info.Width, (int)info.Height, ImageData.DefaultDpiX,
@@ -168,6 +179,7 @@ namespace GameRes.Formats.Google
             }
             bitmap.Freeze();
             return new ImageData (bitmap, info);
+#endif
         }
 
         public override void Write (Stream file, ImageData image)

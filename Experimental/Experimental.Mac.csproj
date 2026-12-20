@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ArcExtra</AssemblyName>
+    <RootNamespace>GameRes.Extra</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <DefineConstants>$(DefineConstants);GARBRO_MACOS</DefineConstants>
+    <NoWarn>$(NoWarn);CS0168;CS0169;CS0219;CS0414;CS0612;CS0618;CS0649;CS1591;CS8981;NU1701</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MacCompat\GameRes.MacCompat.csproj" />
+    <ProjectReference Include="..\GameRes\GameRes.Mac.csproj" />
+    <ProjectReference Include="..\ArcFormats\ArcFormats.Mac.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pure C# BSD-3-Clause & MIT packages compatible with GPL-2.0-only -->
+    <PackageReference Include="Concentus" Version="1.1.7" />
+    <PackageReference Include="Concentus.Oggfile" Version="1.0.4" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.5" />
+  </ItemGroup>
+
+  <!-- Exact upstream Experimental.csproj manifest, excluding Windows-only Cabinet/ArcCAB.cs (MSFTCompressionCab)
+       and CellWorks/ArcDB.cs (System.Data.SQLite Windows SEE/CryptoAPI encryption). -->
+  <ItemGroup>
+    <Compile Include="Artemis\GplexBuffers.cs" />
+    <Compile Include="Artemis\ImageIPT.cs" />
+    <Compile Include="Artemis\IPT.Parser.cs" />
+    <Compile Include="Artemis\IPT.Parser.Generated.cs" />
+    <Compile Include="Artemis\IPT.Scanner.cs" />
+    <Compile Include="Artemis\IPT.Scanner.Generated.cs" />
+    <Compile Include="Artemis\ShiftReduceParserCode.cs" />
+    <Compile Include="Microsoft\ArcEXE.cs" />
+    <Compile Include="Microsoft\ArcNE.cs" />
+    <Compile Include="Opus\AudioOPUS.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="RPGMaker\ArcRGSS.cs" />
+    <Compile Include="RPGMaker\AudioRPGMV.cs" />
+    <Compile Include="RPGMaker\ImageRPGMV.cs" />
+    <Compile Include="SakanaGL\ArcSX.cs" />
+    <Compile Include="WebP\ImageWEBP.cs" />
+  </ItemGroup>
+
+</Project>

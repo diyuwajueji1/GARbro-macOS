@@ -28,7 +28,11 @@ using System.Collections.Generic;
 using System.ComponentModel.Composition;
 using System.IO;
 using System.Text;
+#if GARBRO_MACOS
+using System.Text.Json;
+#else
 using System.Web.Script.Serialization;
+#endif
 
 namespace GameRes.Formats.RPGMaker
 {
@@ -129,6 +133,19 @@ namespace GameRes.Formats.RPGMaker
         static byte[] ParseSystemJson (string filename)
         {
             var json = File.ReadAllText (filename, Encoding.UTF8);
+#if GARBRO_MACOS
+            using (var doc = JsonDocument.Parse (json))
+            {
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return null;
+                if (!doc.RootElement.TryGetProperty ("encryptionKey", out var prop) || prop.ValueKind != JsonValueKind.String)
+                    return null;
+                var key = prop.GetString();
+                if (string.IsNullOrEmpty (key))
+                    return null;
+                return GetKeyFromString (key);
+            }
+#else
             var serializer = new JavaScriptSerializer();
             var sys = serializer.DeserializeObject (json) as IDictionary;
             if (null == sys)
@@ -137,6 +154,7 @@ namespace GameRes.Formats.RPGMaker
             if (null == key)
                 return null;
             return GetKeyFromString (key);
+#endif
         }
 
         public static byte[] FindKeyFor (string filename)
@@ -151,13 +169,13 @@ namespace GameRes.Formats.RPGMaker
 
         static IEnumerable<string> FindSystemJson (string filename)
         {
-            var dir_name = Path.GetDirectoryName (filename);
-            yield return Path.Combine (dir_name, @"..\..\data\System.json");
-            yield return Path.Combine (dir_name, @"..\..\..\www\data\System.json");
-            yield return Path.Combine (dir_name, @"..\..\..\data\System.json");
-            yield return Path.Combine (dir_name, @"..\..\..\..\data\System.json");
-            yield return Path.Combine (dir_name, @"..\data\System.json");
-            yield return Path.Combine (dir_name, @"data\System.json");
+            var dir_name = Path.GetDirectoryName (filename) ?? ".";
+            yield return Path.Combine (dir_name, "..", "..", "data", "System.json");
+            yield return Path.Combine (dir_name, "..", "..", "..", "www", "data", "System.json");
+            yield return Path.Combine (dir_name, "..", "..", "..", "data", "System.json");
+            yield return Path.Combine (dir_name, "..", "..", "..", "..", "data", "System.json");
+            yield return Path.Combine (dir_name, "..", "data", "System.json");
+            yield return Path.Combine (dir_name, "data", "System.json");
         }
 
         internal static readonly byte[] DefaultKey = {

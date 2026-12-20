@@ -1,4 +1,4 @@
-# Third-Party Notices and License Audit
+# Third-Party Notices
 
 This repository (`GARbro-macOS`) is a native macOS port derived from [morkt/GARbro](https://github.com/morkt/GARbro).
 
@@ -22,6 +22,7 @@ The following third-party components exist inside the upstream GARbro source tre
 | `ArcFormats/Camellia.cs` | BSD-2-Clause | Copyright (c) 2006 NTT (Nippon Telegraph and Telephone Corporation). |
 | `ArcFormats/AZSys/FastMersenneTwister.cs` | BSD-3-Clause | Copyright (C) 2006–2013 Mutsuo Saito, Makoto Matsumoto, Hiroshima University, and The University of Tokyo. |
 | `ArcFormats/MersenneTwister.cs`, `ArcFormats/Qlie/QlieMersenneTwister.cs` | BSD-3-Clause | Copyright (C) 1997 Makoto Matsumoto and Takuji Nishimura. |
+| `ArcFormats/WebP/*` | BSD-3-Clause | Copyright (c) 2010, Google Inc. |
 | `ArcFormats/Lz4Stream.cs` | BSD-2-Clause | Copyright (C) 2011–2016 Yann Collet. |
 | `ArcFormats/Lzma/*` | Public Domain | LZMA SDK by Igor Pavlov. |
 | `ArcFormats/Unity/Vorbis.cs` | BSD-3-Clause | Copyright (c) 2002–2008 Xiph.org Foundation. |
@@ -39,18 +40,20 @@ The following third-party components exist inside the upstream GARbro source tre
 - For `.NET 10` compatibility and security (eliminating runtime `BinaryFormatter` deserialization), this port parses `GameData/Formats.dat` at runtime using a strict-allowlist NRBF reader (`GameRes.MacCompat.Serialization.SafeNrbfDeserializer` built on `System.Formats.Nrbf`) with `BinaryFormatter` completely disabled.
 - Redistribution status of `Formats.dat` inherits upstream `morkt/GARbro` provenance; users repackaging or redistributing game-specific key databases should independently verify compliance with local regulations and upstream terms.
 
-## Managed (.NET) Dependencies (All GPL-2.0-only Compatible)
+## Managed (.NET) dependencies
 
-Every managed dependency selected for the macOS port is audited to ensure compatibility with **GPL-2.0-only** (no Apache-2.0 or proprietary-split dependencies are included):
+The app includes license texts in `Contents/Resources/engine/Licenses`. The CLI archive contains the same `Licenses` folder. The build combines [stored notices](LICENSES/) with the license files from the restored runtime and NuGet packages. See the published `garbro-cli.deps.json` for versions.
 
 | Package | License | Purpose |
 | --- | --- | --- |
 | `.NET 10` Runtime & BCL (`System.ComponentModel.Composition`, `System.Configuration.ConfigurationManager`, `System.Text.Encoding.CodePages`, `System.Formats.Nrbf`, `System.Drawing.Primitives`) | MIT | Core runtime, MEF plugin composition, CP932/CP936/CP950 codepages, safe NRBF reading |
 | `ICSharpCode.SharpZipLib` | MIT | ZIP, ZLib, BZip2, Deflate archive/stream compression |
 | `NVorbis` | MIT | Ogg Vorbis audio decoding |
+| `OggVorbisEncoder` (1.2.2) | MIT | Ogg Vorbis audio encoding, © 2016 Steve Lillis |
 | `NAudio.Core` | MIT | Cross-platform WAV/AIFF header & stream parsing |
 | `NLayer` | MIT | Pure C# MPEG Layer 1/2/3 (MP3) decoding |
-| `Concentus` (1.1.7) & `Concentus.Oggfile` (1.0.4) | BSD-3-Clause | Pure C# Ogg/Opus audio decoding (`ArcExtra`) |
+| `Concentus` (1.1.7) | BSD-3-Clause | Opus decoding (`ArcExtra`) |
+| `Concentus.Oggfile` (1.0.4) | MIT | Ogg container support for Opus |
 | `ZstdSharp.Port` (0.8.5) | MIT | Pure C# Zstandard decompression for SakanaGL archives (`ArcExtra`) |
 
 ### Omitted Windows-Only Upstream Experimental Handlers
@@ -62,4 +65,4 @@ Every managed dependency selected for the macOS port is audited to ensure compat
 ## Native macOS Frameworks & External Tools
 
 - **Apple System Frameworks** (`SwiftUI`, `AppKit`, `CoreGraphics`, `ImageIO`, `CoreFoundation`, `AVFoundation`, `AudioToolbox`, `UniformTypeIdentifiers`): Dynamically linked standard operating system components covered by the **GPLv2 Section 3 system library exception**.
-- **FFmpeg is NOT bundled**: This project does not ship or statically link FFmpeg binaries in `.app` or CLI distributions to avoid build-configuration-dependent license conflicts. Any optional external tool invocation remains strictly user-provided on the host system.
+- **FFmpeg is NOT bundled**: This project does not ship or statically link FFmpeg binaries in `.app` or CLI distributions to avoid build-configuration-dependent license conflicts. WMA decoding uses an optional FFmpeg executable supplied by the user.

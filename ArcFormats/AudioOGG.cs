@@ -40,13 +40,16 @@ namespace GameRes.Formats
         {
             get
             {
-                return (long)(m_reader.TimePosition.TotalSeconds * m_reader.SampleRate * m_reader.Channels * sizeof(float));
+                return m_reader.SamplePosition * Format.BlockAlign;
             }
             set
             {
                 if (value < 0 || value > Length) throw new ArgumentOutOfRangeException("value");
 
-                m_reader.TimePosition = TimeSpan.FromSeconds((double)value / m_reader.SampleRate / m_reader.Channels / sizeof(float));
+                // Re-seeking an untouched, single-page stream can drop its first packet.
+                long sample = value / Format.BlockAlign;
+                if (sample != m_reader.SamplePosition)
+                    m_reader.SamplePosition = sample;
             }
         }
 
@@ -70,7 +73,7 @@ namespace GameRes.Formats
             format.BlockAlign               = (ushort)(4 * format.Channels);
             format.AverageBytesPerSecond    = format.SamplesPerSecond * format.BlockAlign;
             this.Format = format;
-            this.PcmSize = (long)(m_reader.TotalTime.TotalSeconds * format.SamplesPerSecond * format.Channels * sizeof(float));
+            this.PcmSize = checked(m_reader.TotalSamples * format.BlockAlign);
         }
 
         public override void Reset ()

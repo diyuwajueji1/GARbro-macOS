@@ -27,8 +27,10 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         KeyPathComparator(\.displayName, order: .forward)
     ]
     var recentPaths: [String] = []
-    private var backHistory: [String] = []
-    private var forwardHistory: [String] = []
+    private var backHistory: [[String]] = []
+    private var forwardHistory: [[String]] = []
+    private var navigating = false
+    private enum HistoryChange { case visit, back, forward, none }
 
     // Preview state
     var showInspector = true
@@ -77,6 +79,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     private func setupClientCallbacks() {
         client.onProgress = { [weak self] update in
             Task { @MainActor in
+                guard self?.activeOpId == update.opId else { return }
                 self?.activeProgress = update
                 self?.statusMessage = "\(update.message) (\(update.current)/\(update.total))"
             }
@@ -172,89 +175,97 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         Task { await openPath(url.path) }
     }
 
-    func openPath(_ path: String, recordHistory: Bool = true, recordRecent: Bool = true) async {
-        guard isEngineReady else { return }
-        if recordHistory, let cur = listing?.currentPath, !cur.isEmpty, !(listing?.isVirtual ?? false), cur != path {
-            backHistory.append(cur)
-            forwardHistory.removeAll()
-        }
+    @discardableResult
+    private func navigate(_ method: String, _ params: [String: Any] = [:],
+                          history: HistoryChange = .visit) async -> Bool {
+        guard isEngineReady, !navigating, activeOpId == nil else { return false }
+        navigating = true
+        defer { navigating = false }
+        let old = listing?.location
         errorBanner = nil
-        stopAudio()
+        clearPreview()
         do {
-            let result: DirectoryListing = try await client.call(method: "navigate", params: ["path": path])
+            let result: DirectoryListing = try await client.call(method: method, params: params)
+            switch history {
+            case .visit:
+                if let old, old != result.location {
+                    backHistory.append(old)
+                    forwardHistory.removeAll()
+                }
+            case .back:
+                _ = backHistory.popLast()
+                if let old { forwardHistory.append(old) }
+            case .forward:
+                _ = forwardHistory.popLast()
+                if let old { backHistory.append(old) }
+            case .none: break
+            }
             applyListing(result)
-            if recordRecent { addRecent(path) }
-        } catch EngineError.canceled {
-            statusMessage = "Canceled"
+            return true
         } catch {
-            errorBanner = error.localizedDescription
+            // The engine can leave a failed open in the new file's physical folder.
+            // Invalidate the old selection before awaiting the authoritative listing.
+            listing = nil
+            selectedEntryIDs.removeAll()
+            if let actual: DirectoryListing = try? await client.call(method: "list") {
+                applyListing(actual)
+            }
+            if case EngineError.canceled = error { statusMessage = "Canceled" }
+            else { errorBanner = error.localizedDescription }
+            return false
+        }
+    }
+
+    func openPath(_ path: String, recordHistory: Bool = true, recordRecent: Bool = true) async {
+        if await navigate("navigate", ["path": path], history: recordHistory ? .visit : .none), recordRecent {
+            addRecent(path)
         }
     }
 
     func enterEntry(_ entry: EntryItem) async {
-        guard isEngineReady else { return }
-        errorBanner = nil
-        stopAudio()
-        do {
-            let result: DirectoryListing = try await client.call(method: "enter", params: ["name": entry.name])
-            applyListing(result)
-            if !result.isVirtual {
-                addRecent(entry.name)
-            }
-        } catch EngineError.canceled {
-            statusMessage = "Canceled"
-        } catch {
-            // If double-clicked item is not a recognizable archive, preview it instead!
-            if !entry.isDirectory {
-                selectedEntryIDs = [entry.id]
-                await loadPreview(for: entry)
-            } else {
-                errorBanner = error.localizedDescription
-            }
+        guard !navigating, activeOpId == nil else { return }
+        let old = listing?.location
+        if await navigate("enter", ["name": entry.name]) {
+            if old?.count == 1 { addRecent(entry.name) }
+        } else if !entry.isDirectory, listing?.location == old, errorBanner != nil {
+            errorBanner = nil
+            selectedEntryIDs = [entry.id]
+            await loadPreview(for: entry)
         }
     }
 
-    func goUp() async {
-        guard isEngineReady else { return }
-        errorBanner = nil
-        stopAudio()
-        do {
-            let result: DirectoryListing = try await client.call(method: "go_up")
-            applyListing(result)
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
+    func goUp() async { await navigate("go_up") }
 
     func goBack() async {
-        guard let prev = backHistory.popLast() else { return }
-        if let cur = listing?.currentPath, !(listing?.isVirtual ?? false) {
-            forwardHistory.append(cur)
-        }
-        await openPath(prev, recordHistory: false, recordRecent: false)
+        guard let previous = backHistory.last else { return }
+        await navigate("restore", ["location": previous], history: .back)
     }
 
     func goForward() async {
-        guard let next = forwardHistory.popLast() else { return }
-        if let cur = listing?.currentPath, !(listing?.isVirtual ?? false) {
-            backHistory.append(cur)
-        }
-        await openPath(next, recordHistory: false, recordRecent: false)
+        guard let next = forwardHistory.last else { return }
+        await navigate("restore", ["location": next], history: .forward)
     }
 
     func jumpToBreadcrumb(_ crumb: BreadcrumbItem) async {
-        guard isEngineReady else { return }
+        guard let current = listing else { return }
         if !crumb.isVirtual {
             await openPath(crumb.path, recordRecent: false)
             return
         }
+        let chain = current.location.dropLast()
+        let target = crumb.depth <= chain.count
+            ? Array(chain.prefix(crumb.depth)) + [""]
+            : Array(chain) + [crumb.path]
+        await navigate("restore", ["location": target])
+    }
+
+    private func clearPreview() {
+        if let id = activePreviewOpId { client.cancelOperation(id: id) }
+        activePreviewOpId = nil
+        isPreviewLoading = false
         stopAudio()
-        do {
-            let result: DirectoryListing = try await client.call(method: "pop_depth", params: ["depth": crumb.depth])
-            applyListing(result)
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+        currentPreview = nil
+        previewImage = nil
     }
 
     private func applyListing(_ result: DirectoryListing) {
@@ -296,9 +307,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     func selectionDidChange() {
         guard showInspector else { return }
         guard let entry = primarySelectedEntry else {
-            stopAudio()
-            currentPreview = nil
-            previewImage = nil
+            clearPreview()
             return
         }
         Task { await loadPreview(for: entry) }
@@ -311,10 +320,8 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
     func loadPreview(for entry: EntryItem) async {
         guard isEngineReady else { return }
-        if let prevOp = activePreviewOpId {
-            client.cancelOperation(id: prevOp)
-        }
-        stopAudio()
+        guard !navigating, primarySelectedEntry?.id == entry.id else { return }
+        clearPreview()
 
         if entry.isDirectory {
             currentPreview = PreviewResult(
@@ -352,7 +359,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
                 prepareAudio(url: URL(fileURLWithPath: path))
             }
         } catch EngineError.canceled {
-            // Expected when rapidly scrubbing selection
+            if activePreviewOpId == opId { isPreviewLoading = false }
         } catch {
             if activePreviewOpId == opId {
                 isPreviewLoading = false
@@ -449,9 +456,8 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         panel.title = "Save Preview As"
         if panel.runModal() == .OK, let dest = panel.url {
             do {
-                let fm = FileManager.default
-                if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-                try fm.copyItem(at: URL(fileURLWithPath: srcPath), to: dest)
+                let data = try Data(contentsOf: URL(fileURLWithPath: srcPath), options: .mappedIfSafe)
+                try data.write(to: dest, options: .atomic)
                 statusMessage = "Saved \(dest.lastPathComponent)"
             } catch {
                 errorBanner = error.localizedDescription
@@ -479,8 +485,14 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         convertImage: String,
         convertAudio: String,
         preserveStructure: Bool,
-        overwrite: Bool
+        overwrite: Bool,
+        conversionOnly: Bool = false
     ) async -> ExtractSummary? {
+        guard let listing, listing.isVirtual, !navigating, activeOpId == nil else {
+            errorBanner = "Open an archive before extracting."
+            return nil
+        }
+        errorBanner = nil
         let opId = "extract-" + UUID().uuidString
         activeOpId = opId
         activeProgress = ProgressUpdate(opId: opId, current: 0, total: 1, item: "", message: "Preparing extraction…")
@@ -490,12 +502,14 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         }
 
         var params: [String: Any] = [
+            "sessionId": listing.sessionId,
+            "conversionOnly": conversionOnly,
             "outputDirectory": outputDirectory,
             "preserveStructure": preserveStructure,
             "overwrite": overwrite
         ]
-        if onlySelected && !selectedEntryIDs.isEmpty {
-            params["entries"] = Array(selectedEntryIDs)
+        if onlySelected {
+            params["entries"] = conversionOnly ? selectedEntries.filter { !$0.isDirectory }.map(\.id) : Array(selectedEntryIDs)
         }
         if convertImage != "original" {
             params["convertImageFormat"] = convertImage
@@ -506,10 +520,11 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
         do {
             let summary: ExtractSummary = try await client.call(method: "extract", params: params, requestId: opId)
-            statusMessage = "Extracted \(summary.extracted) file(s)" + (summary.failed > 0 ? " (\(summary.failed) failed)" : "")
+            statusMessage = summary.canceled ? "Extraction canceled" : "Extracted \(summary.extracted) file(s)" + (summary.failed > 0 ? " (\(summary.failed) failed)" : "")
             return summary
         } catch EngineError.canceled {
             statusMessage = "Extraction canceled"
+            errorBanner = statusMessage
             return nil
         } catch {
             errorBanner = error.localizedDescription
@@ -517,50 +532,90 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func runConvertSelected(outputDirectory: String, targetFormat: String) async -> (Int, Int) {
+    struct ConversionSummary {
+        var converted = 0
+        var failed = 0
+        var skipped = 0
+        var canceled = false
+        var firstError: String?
+
+        var message: String {
+            let counts = "\(converted) converted, \(skipped) skipped, \(failed) failed."
+            return (canceled ? "Canceled. " : "") + counts
+        }
+    }
+
+    func runConvertSelected(outputDirectory: String, targetFormat: String) async -> ConversionSummary {
         let targets = selectedEntries.filter { !$0.isDirectory }
-        guard !targets.isEmpty else { return (0, 0) }
-        var okCount = 0
-        var failCount = 0
+        var result = ConversionSummary()
+        guard !targets.isEmpty, !navigating, activeOpId == nil else {
+            return ConversionSummary(skipped: targets.count)
+        }
+        errorBanner = nil
+        cancelBatch = false
+        defer { statusMessage = result.message }
         let ext = targetFormat.lowercased() == "jpeg" ? "jpg" : targetFormat.lowercased()
 
         // If inside a virtual archive, extract with conversion directly!
         if listing?.isVirtual == true {
-            let isAudio = targetFormat.uppercased() == "WAV"
+            let isAudio = ["WAV", "OGG"].contains(targetFormat.uppercased())
             if let summary = await runExtract(
                 outputDirectory: outputDirectory,
                 onlySelected: true,
                 convertImage: isAudio ? "original" : targetFormat.uppercased(),
-                convertAudio: isAudio ? "WAV" : "original",
+                convertAudio: isAudio ? targetFormat.uppercased() : "original",
                 preserveStructure: false,
-                overwrite: true
+                overwrite: false, conversionOnly: true
             ) {
-                return (summary.extracted, summary.failed)
+                result = ConversionSummary(converted: summary.converted, failed: summary.failed,
+                                           skipped: summary.skipped, canceled: summary.canceled,
+                                           firstError: summary.errors.first)
+            } else {
+                result.canceled = cancelBatch
+                result.failed = cancelBatch ? 0 : targets.count
+                result.firstError = errorBanner
             }
-            return (0, targets.count)
+            return result
         }
 
         let opId = "convert-" + UUID().uuidString
         activeOpId = opId
         defer { activeOpId = nil; activeProgress = nil }
 
+        var reserved = Set<String>()
+        let folder = URL(fileURLWithPath: outputDirectory)
         for (idx, item) in targets.enumerated() {
+            if cancelBatch { break }
+            activeOpId = "\(opId)-\(idx)"
             activeProgress = ProgressUpdate(opId: opId, current: idx + 1, total: targets.count, item: item.displayName, message: "Converting \(item.displayName)")
             let base = URL(fileURLWithPath: item.displayName).deletingPathExtension().lastPathComponent
-            let outPath = URL(fileURLWithPath: outputDirectory).appendingPathComponent("\(base).\(ext)").path
+            var outPath = folder.appendingPathComponent("\(base).\(ext)").path
+            var suffix = 2
+            while !reserved.insert(outPath.lowercased()).inserted {
+                outPath = folder.appendingPathComponent("\(base) (\(suffix)).\(ext)").path
+                suffix += 1
+            }
+            if FileManager.default.fileExists(atPath: outPath) {
+                result.skipped += 1
+                continue
+            }
             do {
                 let _: ConvertResult = try await client.call(
                     method: "convert",
                     params: ["inputPath": item.name, "outputPath": outPath, "format": targetFormat],
                     requestId: "\(opId)-\(idx)"
                 )
-                okCount += 1
+                result.converted += 1
+            } catch EngineError.canceled {
+                result.canceled = true
+                break
             } catch {
-                failCount += 1
+                result.failed += 1
+                if result.firstError == nil { result.firstError = "\(item.displayName): \(error.localizedDescription)" }
             }
         }
-        statusMessage = "Converted \(okCount) file(s)" + (failCount > 0 ? " (\(failCount) failed)" : "")
-        return (okCount, failCount)
+        result.canceled = result.canceled || cancelBatch
+        return result
     }
 
     func fetchCreationForm(formatTag: String) async -> ParameterFormDescriptor? {
@@ -578,6 +633,8 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         inputs: [String],
         options: [String: String]
     ) async -> CreateArchiveResult? {
+        guard activeOpId == nil, !navigating else { return nil }
+        errorBanner = nil
         let opId = "create-" + UUID().uuidString
         activeOpId = opId
         activeProgress = ProgressUpdate(opId: opId, current: 0, total: max(1, inputs.count), item: "", message: "Creating \(formatTag) archive…")
@@ -598,6 +655,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
             return res
         } catch EngineError.canceled {
             statusMessage = "Archive creation canceled"
+            errorBanner = statusMessage
             return nil
         } catch {
             errorBanner = error.localizedDescription
@@ -605,7 +663,10 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    private var cancelBatch = false
+
     func cancelActiveOperation() {
+        cancelBatch = true
         if let id = activeOpId {
             client.cancelOperation(id: id)
         }

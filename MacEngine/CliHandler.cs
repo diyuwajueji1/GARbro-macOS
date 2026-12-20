@@ -35,6 +35,8 @@ namespace GARbro.MacEngine
 
             try
             {
+                foreach (string flag in ValueFlags)
+                    if (rest.LastOrDefault() == flag) throw new ArgumentException($"Missing value for {flag}");
                 return cmd switch
                 {
                     "status" => RunStatus(engine, rest),
@@ -117,6 +119,8 @@ namespace GARbro.MacEngine
                 return 2;
             }
 
+            archive = Path.GetFullPath(archive);
+            if (!File.Exists(archive)) throw new FileNotFoundException("Archive file not found.", archive);
             engine.NavigateToPath(archive);
             var entries = VFS.Top.GetFilesRecursive()
                 .Where(e => e is not SubDirEntry)
@@ -163,13 +167,13 @@ namespace GARbro.MacEngine
             string convertAud = GetOptionValue(args, "--convert-audio");
             string filter = GetOptionValue(args, "--filter");
             bool flat = args.Contains("--flat");
-            bool noOverwrite = args.Contains("--no-overwrite");
+            bool overwrite = args.Contains("--overwrite") && !args.Contains("--no-overwrite");
             bool asJson = args.Contains("--json");
             var specificEntries = GetMultiOptionValues(args, "--entry");
 
             if (string.IsNullOrEmpty(archive))
             {
-                Console.Error.WriteLine("Usage: garbro-cli extract <archive> -o <outdir> [--entry NAME]... [--filter GLOB] [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV]");
+                Console.Error.WriteLine("Usage: garbro-cli extract <archive> -o <outdir> [--entry NAME]... [--filter GLOB] [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV|OGG]");
                 return 2;
             }
             if (string.IsNullOrEmpty(outDir))
@@ -179,7 +183,19 @@ namespace GARbro.MacEngine
                     Path.GetFileNameWithoutExtension(archive) + "_extracted");
             }
 
-            engine.NavigateToPath(archive);
+            outDir = Path.GetFullPath(outDir);
+            if (args.Contains("--convert-audio") && string.IsNullOrWhiteSpace(convertAud))
+                throw new ArgumentException("--convert-audio requires an audio format.");
+            if (args.Contains("--convert-image") && string.IsNullOrWhiteSpace(convertImg))
+                throw new ArgumentException("--convert-image requires an image format.");
+            if (args.Contains("--filter") && string.IsNullOrWhiteSpace(filter))
+                throw new ArgumentException("--filter requires a non-empty pattern.");
+            if (args.Contains("--entry") && specificEntries.Count == 0)
+                throw new ArgumentException("--entry requires a name.");
+            if (specificEntries.Count > 0 && filter != null)
+                throw new ArgumentException("Specify either --entry or --filter.");
+            var listing = engine.NavigateToPath(archive);
+            if (!listing.IsVirtual) throw new ArgumentException("Expected an archive file.");
 
             if (!string.IsNullOrWhiteSpace(filter))
             {
@@ -193,11 +209,12 @@ namespace GARbro.MacEngine
             var opts = new ExtractOptionsDto
             {
                 OutputDirectory = outDir,
-                EntryNames = specificEntries.Count > 0 ? specificEntries : null,
+                SessionId = listing.SessionId,
+                EntryNames = filter != null || specificEntries.Count > 0 ? specificEntries : null,
                 ConvertImageFormat = convertImg,
                 ConvertAudioFormat = convertAud,
                 PreserveStructure = !flat,
-                Overwrite = !noOverwrite,
+                Overwrite = overwrite,
             };
 
             var summary = engine.ExtractFromCurrentVfs(opts, (cur, total, name, msg) =>
@@ -209,7 +226,10 @@ namespace GARbro.MacEngine
             if (asJson)
                 Console.WriteLine(JsonSerializer.Serialize(summary, JsonOpts));
             else
-                Console.WriteLine($"Done: extracted={summary.Extracted}, skipped={summary.Skipped}, failed={summary.Failed} -> {summary.OutputDirectory}");
+            {
+                Console.WriteLine($"Done: extracted={summary.Extracted}, converted={summary.Converted}, skipped={summary.Skipped}, failed={summary.Failed} -> {summary.OutputDirectory}");
+                foreach (var error in summary.Errors) Console.Error.WriteLine(error);
+            }
 
             return summary.Failed > 0 ? 1 : 0;
         }
@@ -223,13 +243,13 @@ namespace GARbro.MacEngine
 
             if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(output))
             {
-                Console.Error.WriteLine("Usage: garbro-cli convert <input> -o <output> [--format PNG|BMP|TGA|JPEG|TIFF|WAV]");
+                Console.Error.WriteLine("Usage: garbro-cli convert <input> -o <output> [--format PNG|BMP|TGA|JPEG|TIFF|WAV|OGG] [--overwrite]");
                 return 2;
             }
             if (string.IsNullOrEmpty(format))
                 format = Path.GetExtension(output).TrimStart('.').ToUpperInvariant();
 
-            string outPath = engine.ConvertFile(input, output, format);
+            string outPath = engine.ConvertFile(input, output, format, overwrite: args.Contains("--overwrite"));
             Console.WriteLine($"Converted -> {outPath}");
             return 0;
         }
@@ -409,8 +429,8 @@ namespace GARbro.MacEngine
             Console.WriteLine("  garbro-cli formats [--type archive|image|audio|script] [--writable] [--search Q] [--json]");
             Console.WriteLine("  garbro-cli list <archive> [--scheme NAME] [--password PW] [--option k=v] [--json]");
             Console.WriteLine("  garbro-cli extract <archive> -o <outdir> [--entry NAME]... [--filter GLOB]");
-            Console.WriteLine("             [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV] [--flat] [--no-overwrite]");
-            Console.WriteLine("  garbro-cli convert <input> -o <output> [--format PNG|BMP|TGA|JPEG|TIFF|WAV]");
+            Console.WriteLine("             [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV|OGG] [--flat] [--overwrite]");
+            Console.WriteLine("  garbro-cli convert <input> -o <output> [--format PNG|BMP|TGA|JPEG|TIFF|WAV|OGG] [--overwrite]");
             Console.WriteLine("  garbro-cli create <output-archive> --format <TAG> <files-or-dir...> [--option k=v]");
             Console.WriteLine("  garbro-cli info <file> [--json]");
             Console.WriteLine("  garbro-cli params <format-tag> [--creation]");

@@ -3,7 +3,6 @@
 
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
 using NLayer;
 
 namespace NAudio.Wave
@@ -341,101 +340,4 @@ namespace NAudio.Wave
         }
     }
 
-    public class MediaFoundationReader : WaveStream
-    {
-        public class MediaFoundationReaderSettings
-        {
-            public bool RequestFloatOutput { get; set; }
-            public bool SingleReaderObject { get; set; }
-            public bool RepositionInRead { get; set; }
-        }
-
-        protected WaveFormat m_waveFormat = new WaveFormat(44100, 16, 2);
-        protected long m_length;
-        protected long m_position;
-
-        public override WaveFormat WaveFormat => m_waveFormat;
-        public override long Length => m_length;
-        public override long Position
-        {
-            get => m_position;
-            set => m_position = value;
-        }
-
-        protected MediaFoundationReader() { }
-
-        public override int Read(byte[] buffer, int offset, int count) => 0;
-
-        protected virtual NAudio.MediaFoundation.IMFSourceReader CreateReader(MediaFoundationReaderSettings settings) =>
-            throw new PlatformNotSupportedException("Windows Media Foundation (WMA) is not available on macOS.");
-    }
-
-    public class StreamMediaFoundationReader : MediaFoundationReader
-    {
-        private readonly Stream m_stream;
-
-        public StreamMediaFoundationReader(Stream stream, MediaFoundationReaderSettings settings = null)
-        {
-            m_stream = stream;
-            throw new PlatformNotSupportedException("Windows Media Foundation (WMA) decoding requires Windows Media Foundation.");
-        }
-    }
-}
-
-namespace NAudio.MediaFoundation
-{
-    public interface IMFSourceReader
-    {
-        int GetPresentationAttribute(int dwStreamIndex, Guid guidAttribute, IntPtr pvarAttribute);
-    }
-
-    public static class MediaFoundationInterop
-    {
-        public const int MF_SOURCE_READER_MEDIASOURCE = unchecked((int)0xFFFFFFFF);
-    }
-
-    public static class MediaFoundationAttributes
-    {
-        public static readonly Guid MF_PD_DURATION = new Guid("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
-    }
-
-    public static class MediaFoundationErrors
-    {
-        public const int MF_E_ATTRIBUTENOTFOUND = unchecked((int)0xC00D36E6);
-    }
-}
-
-namespace NAudio.CoreAudioApi.Interfaces
-{
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PropVariant
-    {
-        public short vt;
-        public short wReserved1;
-        public short wReserved2;
-        public short wReserved3;
-        public long hVal;
-        public object Value => hVal;
-        public void Clear() { }
-        public static void Clear(IntPtr ptr)
-        {
-            if (ptr != IntPtr.Zero)
-                Marshal.FreeHGlobal(ptr);
-        }
-    }
-}
-
-namespace NAudio.Utils
-{
-    public static class MarshalHelpers
-    {
-        public static int SizeOf<T>() => Marshal.SizeOf<T>();
-        public static T PtrToStructure<T>(IntPtr ptr) => Marshal.PtrToStructure<T>(ptr);
-        public static IntPtr StructureToPtr<T>(T value) where T : struct
-        {
-            IntPtr ptr = Marshal.AllocHGlobal(Marshal.SizeOf<T>());
-            Marshal.StructureToPtr(value, ptr, false);
-            return ptr;
-        }
-    }
 }

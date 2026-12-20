@@ -1,0 +1,59 @@
+# Third-Party Notices and License Audit
+
+This repository (`GARbro-macOS`) is a native macOS port derived from [morkt/GARbro](https://github.com/morkt/GARbro).
+
+Because upstream `morkt/GARbro` compiles source files explicitly licensed under the **GNU General Public License, version 2 only** (`GPL-2.0-only`), the combined work and macOS distributions of this repository are licensed under **GPL-2.0-only** (see [LICENSE](LICENSE)). All original copyright headers and permissive notices from upstream files are preserved intact.
+
+## Upstream Project
+
+- **morkt/GARbro** (commit `b09ee4570ccb1daf6ac56710ee8934dc0b8baeb0`)
+  - Copyright (c) 2014–2020 morkt
+  - Original repository license: MIT License (preserved verbatim in [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT))
+  - URL: <https://github.com/morkt/GARbro>
+
+## Upstream Third-Party Source Components
+
+The following third-party components exist inside the upstream GARbro source tree and retain their original file-level notices:
+
+| Path | License | Attribution / Notes |
+| --- | --- | --- |
+| `ArcFormats/Blowfish.cs` | **GPL-2.0-only** | Copyright (c) 2007 Novell, Inc. (Author: Russ Young; based on Bruce Schneier's Blowfish algorithm). Triggers `GPL-2.0-only` for the combined work. |
+| `ArcFormats/KogadoCocotte.cs` | **GPL-2.0** | Original code by juicy.gt (`あんたいとるどどきゅめんと`), C# port by mørkt. |
+| `ArcFormats/Camellia.cs` | BSD-2-Clause | Copyright (c) 2006 NTT (Nippon Telegraph and Telephone Corporation). |
+| `ArcFormats/AZSys/FastMersenneTwister.cs` | BSD-3-Clause | Copyright (C) 2006–2013 Mutsuo Saito, Makoto Matsumoto, Hiroshima University, and The University of Tokyo. |
+| `ArcFormats/MersenneTwister.cs`, `ArcFormats/Qlie/QlieMersenneTwister.cs` | BSD-3-Clause | Copyright (C) 1997 Makoto Matsumoto and Takuji Nishimura. |
+| `ArcFormats/Lz4Stream.cs` | BSD-2-Clause | Copyright (C) 2011–2016 Yann Collet. |
+| `ArcFormats/Lzma/*` | Public Domain | LZMA SDK by Igor Pavlov. |
+| `ArcFormats/Unity/Vorbis.cs` | BSD-3-Clause | Copyright (c) 2002–2008 Xiph.org Foundation. |
+| `ArcFormats/Unity/Bc7Decoder.cs` | MIT | Copyright (c) 2020 Richard Geldreich, Jr.; C# port Copyright (C) 2022 morkt. |
+| `ArcFormats/Unity/AudioFSB5.cs` | MIT | Copyright (c) 2016 Simon Pinfold. |
+| `ArcFormats/Unity/Asset.cs` | MIT | Copyright (c) Jerome Leclanche (UnityPack). |
+| `ArcFormats/KiriKiri/ImageTLG.cs` | Permissive / Kirikiri | Copyright (C) 2000–2005 W.Dee and contributors. |
+| `ArcFormats/Entis/EriReader.cs`, `ErisaMatrix.cs`, `MioDecoder.cs` | Upstream C# port | Based on ERISA-Library, Copyright (C) 2000–2007 Leshade Entis, Entis-soft; C# port by morkt. |
+| `GameRes/Checksum.cs` | zlib License | Copyright (C) 1995–2013 Jean-loup Gailly and Mark Adler. |
+| `Experimental/Artemis/*` (GPPG / GPLEX generated parser) | BSD-style (QUT) | Copyright (c) 2005–2014 Wayne Kelly, John Gough, Queensland University of Technology. |
+
+## Scheme Database (`ArcFormats/Resources/Formats.dat`)
+
+- `ArcFormats/Resources/Formats.dat` originates directly from the upstream `morkt/GARbro` repository (distributed under upstream repository terms alongside `ArcFormats`).
+- For `.NET 10` compatibility and security (eliminating runtime `BinaryFormatter` deserialization), this port converts the trusted built-in scheme database into an explicit, inspectable JSON structure (`GameData/formats-db.json`) at build/migration time using safe NRBF parsing (`System.Formats.Nrbf`).
+- Redistribution status of `Formats.dat` / `formats-db.json` inherits upstream `morkt/GARbro` provenance; users repackaging or redistributing game-specific key databases should independently verify compliance with local regulations and upstream terms.
+
+## Managed (.NET) Dependencies (All GPL-2.0-only Compatible)
+
+Every managed dependency selected for the macOS port is audited to ensure compatibility with **GPL-2.0-only** (no Apache-2.0 or proprietary-split dependencies are included):
+
+| Package | License | Purpose |
+| --- | --- | --- |
+| `.NET 10` Runtime & BCL (`System.ComponentModel.Composition`, `System.Configuration.ConfigurationManager`, `System.Text.Encoding.CodePages`, `System.Formats.Nrbf`, `System.Drawing.Primitives`) | MIT | Core runtime, MEF plugin composition, CP932/CP936/CP950 codepages, safe NRBF reading |
+| `ICSharpCode.SharpZipLib` | MIT | ZIP, ZLib, BZip2, Deflate archive/stream compression |
+| `NVorbis` | MIT | Ogg Vorbis audio decoding |
+| `NAudio.Core` | MIT | Cross-platform WAV/AIFF header & stream parsing |
+| `NLayer` | MIT | Pure C# MPEG Layer 1/2/3 (MP3) decoding |
+| `Concentus` & `Concentus.Oggfile` (when `ArcExtra` enabled) | BSD-3-Clause | Pure C# Opus audio decoding |
+| `ZstdSharp.Port` (when `ArcExtra` enabled) | MIT | Pure C# Zstandard decompression |
+
+## Native macOS Frameworks & External Tools
+
+- **Apple System Frameworks** (`SwiftUI`, `AppKit`, `CoreGraphics`, `ImageIO`, `CoreFoundation`, `AVFoundation`, `AudioToolbox`, `UniformTypeIdentifiers`): Dynamically linked standard operating system components covered by the **GPLv2 Section 3 system library exception**.
+- **FFmpeg is NOT bundled**: This project does not ship or statically link FFmpeg binaries in `.app` or CLI distributions to avoid build-configuration-dependent license conflicts. Any optional external tool invocation remains strictly user-provided on the host system.

@@ -1,3 +1,4 @@
+# Upstream Visual Studio / .NET build artifacts
 bin
 obj
 tags
@@ -14,6 +15,32 @@ Images
 SchemeBuilder
 Makefile
 packages
-Experimental
 .nuget
 .vs
+
+# macOS / Xcode / SwiftPM / local port build artifacts
+.DS_Store
+.dotnet/
+.build/
+.swiftpm/
+MacApp/.build/
+MacApp/.swiftpm/
+dist/
+*.app/
+*.dmg
+*.pkg
+*.dSYM/
+*.log
+*.tmp
+
+# Local private configs, credentials, samples, and temporary test outputs
+.env
+.env.*
+*.secrets
+*.key
+*.p12
+*.mobileprovision
+samples/
+local-samples/
+test-output/
+tmp/

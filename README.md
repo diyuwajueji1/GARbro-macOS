@@ -1,6 +1,6 @@
 # GARbro for macOS
 
-An independent macOS port of [morkt’s GARbro](https://github.com/morkt/GARbro) for Macs with Apple silicon. Browse visual novel archives, preview images and audio, and extract the files you need.
+An independent port of [morkt’s GARbro](https://github.com/morkt/GARbro) for Macs with Apple silicon. The goal is to browse visual novel archives, preview images and audio, and extract individual files directly on macOS.
 
 [简体中文](#简体中文) · [Development history](https://github.com/diyuwajueji1/GARbro-macOS/commits/main/) · [License and credits](#license-and-credits)
 
@@ -16,13 +16,19 @@ The [upstream format list](https://morkt.github.io/GARbro/supported.html) descri
 
 ## Development
 
-The Mac interface targets SwiftUI and AppKit, with ImageIO, Core Graphics, and AVFoundation for previews. The format engine targets .NET 10 on `osx-arm64`. Start with [GameRes](GameRes/) for the resource model and [ArcFormats](ArcFormats/) for individual format handlers. The original [Windows GUI](GUI/) and `GARbro.sln` are retained for reference.
+**Target platform** — macOS 14 Sonoma or later on Apple silicon. The minimum version still needs testing. Build and test commands will follow once the first Mac build has been verified.
 
-The first macOS build is in progress. We will add the build command and minimum system version here after testing them on Apple Silicon.
+| Component | Design |
+| --- | --- |
+| `GARbro.app` | SwiftUI and AppKit for browsing, ImageIO and Core Graphics for images, AVFoundation for playback |
+| `garbro-cli` | A standalone command-line tool, also bundled with the app |
+| Shared engine | C# and .NET 10 (`osx-arm64`), using [GameRes](GameRes/) and the format handlers in [ArcFormats](ArcFormats/), [Legacy](Legacy/), and [Experimental](Experimental/) |
+
+The [original GUI](GUI/) and `GARbro.sln` target Windows.
 
 ### Reporting a format issue
 
-Include the commit or release, macOS version, archive extension, and the action that failed. If the file opens in the Windows version, mention what it shows. If possible, attach a small, self-made test case. Omit original game assets, credentials, and personal file paths.
+When [opening an issue](https://github.com/diyuwajueji1/GARbro-macOS/issues), include the commit or release, macOS version, archive extension, and the action that failed. If the file opens in the Windows version, mention what it shows. If possible, attach a small, self-made test case. Omit original game assets, credentials, and personal file paths.
 
 ## 简体中文
 
@@ -40,9 +46,13 @@ GARbro for macOS 是 [GARbro](https://github.com/morkt/GARbro) 的独立原生�
 
 ### 构建与反馈
 
-界面计划使用 SwiftUI 和 AppKit，图片和音频预览采用 ImageIO、Core Graphics 与 AVFoundation。格式引擎基于 .NET 10（`osx-arm64`）。仓库中的 `GARbro.sln` 供 Windows 原版使用。Mac 版的构建命令和最低系统版本将在实测后公布。
+**目标平台为搭载 Apple 芯片的 Mac，计划支持 macOS 14 Sonoma 及以上版本。** 最低版本仍需实测。构建与测试命令将在首次验证通过后公布。
 
-反馈兼容性问题时，请注明提交号或版本号、macOS 版本、文件扩展名、失败的操作，以及 Windows 原版处理同一文件的结果。请勿公开上传游戏原始资源、密码或包含个人路径的日志。
+界面采用 SwiftUI 和 AppKit，图片与音频预览使用 ImageIO、Core Graphics 和 AVFoundation。独立命令行工具也会随应用提供，二者共用 .NET 10（`osx-arm64`）格式引擎。仓库中的 `GARbro.sln` 用于构建 Windows 原版。
+
+[反馈兼容性问题](https://github.com/diyuwajueji1/GARbro-macOS/issues)时，请注明提交号或版本号、macOS 版本、文件扩展名、失败的操作，以及 Windows 原版处理同一文件的结果。请勿公开上传游戏原始资源、密码或包含个人路径的日志。
+
+本移植版采用 [GPLv2](LICENSE)（仅限第 2 版），保留[原版 MIT 许可声明](LICENSE-UPSTREAM-MIT)和[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## License and credits
 

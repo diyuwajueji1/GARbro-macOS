@@ -115,29 +115,30 @@ namespace GameRes.MacCompat.Serialization
             if (arr is SZArrayRecord<double> doubleArr) { var v = doubleArr.GetArray(); m_instances[arr.Id] = v; return v; }
             if (arr is SZArrayRecord<string> strArr) { var v = strArr.GetArray(); m_instances[arr.Id] = v; return v; }
 
-            Type arrayType = ResolveType(arr.TypeName);
-            Type elemType = arrayType?.GetElementType() ?? typeof(object);
-
-            if (arr.Rank == 1)
+            if (arr is SZArrayRecord<SerializationRecord> recArr)
             {
-                int len = arr.Lengths[0];
-                Array result = Array.CreateInstance(elemType, len);
+                Type arrayType = ResolveType(arr.TypeName);
+                Type elemType = arrayType?.GetElementType() ?? typeof(object);
+                var raw = recArr.GetArray(allowNulls: true);
+                Array result = Array.CreateInstance(elemType, raw.Length);
                 m_instances[arr.Id] = result;
-                var raw = arr.GetArray(typeof(object[]));
-                for (int i = 0; i < len; i++)
+                for (int i = 0; i < raw.Length; i++)
                 {
-                    object item = raw.GetValue(i);
-                    object val = UnwrapValue(item, elemType);
+                    object val = UnwrapValue(raw[i], elemType);
                     result.SetValue(val, i);
                 }
                 return result;
             }
-            else
+
             {
+                Type arrayType = ResolveType(arr.TypeName);
+                Type elemType = arrayType?.GetElementType() ?? typeof(object);
+                if (arrayType == null)
+                    return null;
                 int[] lengths = arr.Lengths.ToArray();
                 Array result = Array.CreateInstance(elemType, lengths);
                 m_instances[arr.Id] = result;
-                var raw = arr.GetArray(result.GetType());
+                var raw = arr.GetArray(arrayType, allowNulls: true);
                 int[] indices = new int[lengths.Length];
                 CopyMultiDim(raw, result, lengths, indices, 0, elemType);
                 return result;
@@ -195,10 +196,10 @@ namespace GameRes.MacCompat.Serialization
 
                 if (cls.HasMember("KeyValuePairs"))
                 {
-                    var kvpRec = cls.GetRawValue("KeyValuePairs") as ArrayRecord;
+                    var kvpRec = cls.GetRawValue("KeyValuePairs") as SZArrayRecord<SerializationRecord>;
                     if (kvpRec != null)
                     {
-                        var kvps = kvpRec.GetArray(typeof(object[]));
+                        var kvps = kvpRec.GetArray(allowNulls: true);
                         foreach (var item in kvps)
                         {
                             if (item is ClassRecord kvpCls)

@@ -103,6 +103,11 @@ namespace GameRes.MacCompat.Imaging
             public double X, Y, Width, Height;
         }
 
+        private static readonly Lazy<IntPtr> s_CfLib = new Lazy<IntPtr>(() => NativeLibrary.Load(CoreFoundationLib));
+        private static readonly Lazy<IntPtr> s_ImgIoLib = new Lazy<IntPtr>(() => NativeLibrary.Load(ImageIOLib));
+        private static IntPtr GetCfSymbol(string name) => NativeLibrary.GetExport(s_CfLib.Value, name);
+        private static IntPtr GetImageIoConstString(string name) => Marshal.ReadIntPtr(NativeLibrary.GetExport(s_ImgIoLib.Value, name));
+
         private static readonly Lazy<HashSet<string>> s_ReadTypes = new Lazy<HashSet<string>>(() => ReadCFStringArray(CGImageSourceCopyTypeIdentifiers()));
         private static readonly Lazy<HashSet<string>> s_WriteTypes = new Lazy<HashSet<string>>(() => ReadCFStringArray(CGImageDestinationCopyTypeIdentifiers()));
 
@@ -463,11 +468,12 @@ namespace GameRes.MacCompat.Imaging
 
                 if (jpegQuality.HasValue)
                 {
-                    props = CFDictionaryCreateMutable(IntPtr.Zero, 2, IntPtr.Zero, IntPtr.Zero);
-                    IntPtr key = CFStringCreateWithCString(IntPtr.Zero, "kCGImageDestinationLossyCompressionQuality", kCFStringEncodingUTF8);
+                    IntPtr keyCb = GetCfSymbol("kCFTypeDictionaryKeyCallBacks");
+                    IntPtr valCb = GetCfSymbol("kCFTypeDictionaryValueCallBacks");
+                    props = CFDictionaryCreateMutable(IntPtr.Zero, 2, keyCb, valCb);
+                    IntPtr key = GetImageIoConstString("kCGImageDestinationLossyCompressionQuality");
                     double q = Math.Clamp(jpegQuality.Value, 0.01, 1.0);
                     IntPtr num = CFNumberCreate(IntPtr.Zero, kCFNumberFloat64Type, ref q);
-                    toRelease.Add(key);
                     toRelease.Add(num);
                     CFDictionarySetValue(props, key, num);
                 }
@@ -481,14 +487,14 @@ namespace GameRes.MacCompat.Imaging
                         TiffCompressOption.Rle => 32773,
                         _ => 1
                     };
-                    props = CFDictionaryCreateMutable(IntPtr.Zero, 2, IntPtr.Zero, IntPtr.Zero);
-                    IntPtr tiffDict = CFDictionaryCreateMutable(IntPtr.Zero, 2, IntPtr.Zero, IntPtr.Zero);
-                    IntPtr tiffKey = CFStringCreateWithCString(IntPtr.Zero, "{TIFF}", kCFStringEncodingUTF8);
-                    IntPtr compKey = CFStringCreateWithCString(IntPtr.Zero, "Compression", kCFStringEncodingUTF8);
+                    IntPtr keyCb = GetCfSymbol("kCFTypeDictionaryKeyCallBacks");
+                    IntPtr valCb = GetCfSymbol("kCFTypeDictionaryValueCallBacks");
+                    props = CFDictionaryCreateMutable(IntPtr.Zero, 2, keyCb, valCb);
+                    IntPtr tiffDict = CFDictionaryCreateMutable(IntPtr.Zero, 2, keyCb, valCb);
+                    IntPtr tiffKey = GetImageIoConstString("kCGImagePropertyTIFFDictionary");
+                    IntPtr compKey = GetImageIoConstString("kCGImagePropertyTIFFCompression");
                     IntPtr compNum = CFNumberCreate(IntPtr.Zero, kCFNumberSInt32Type, ref compVal);
                     toRelease.Add(tiffDict);
-                    toRelease.Add(tiffKey);
-                    toRelease.Add(compKey);
                     toRelease.Add(compNum);
                     CFDictionarySetValue(tiffDict, compKey, compNum);
                     CFDictionarySetValue(props, tiffKey, tiffDict);

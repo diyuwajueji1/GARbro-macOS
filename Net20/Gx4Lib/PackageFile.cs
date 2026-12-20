@@ -50,9 +50,9 @@ namespace GameRes.Gx4Lib
             else
                 result = new PFHeaders();
 
-            if (root.HasMember ("headers") && root.GetRawValue ("headers") is ArrayRecord arr)
+            if (root.HasMember ("headers") && root.GetRawValue ("headers") is SZArrayRecord<SerializationRecord> arr)
             {
-                var raw = arr.GetArray (typeof(object[]));
+                var raw = arr.GetArray (allowNulls: true);
                 var list = new List<PFHeader> (raw.Length);
                 foreach (var item in raw)
                 {

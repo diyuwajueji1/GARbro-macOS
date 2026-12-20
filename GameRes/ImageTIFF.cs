@@ -141,7 +141,8 @@ namespace GameRes
                     ReadUInt32 = () => m_file.ReadUInt32();
                     ReadUInt64 = () => m_file.ReadUInt64();
                 }
-                m_first_ifd = file.ReadHeader (8).ToUInt32 (4);
+                uint raw_ifd = file.ReadHeader (8).ToUInt32 (4);
+                m_first_ifd = m_is_bigendian ? Binary.BigEndian (raw_ifd) : raw_ifd;
             }
 
             public long FindLastIFD ()

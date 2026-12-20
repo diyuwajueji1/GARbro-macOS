@@ -78,15 +78,15 @@ namespace GameRes.Formats.Unity
             int size = root.HasMember ("_size") ? Convert.ToInt32 (root.GetRawValue ("_size")) : 0;
             if (size <= 0 || !root.HasMember ("_items"))
                 return null;
-            var itemsRec = root.GetRawValue ("_items") as ArrayRecord;
+            var itemsRec = root.GetRawValue ("_items") as SZArrayRecord<SerializationRecord>;
             if (itemsRec == null)
                 return null;
-            var rawItems = itemsRec.GetArray (typeof(object[]));
+            var rawItems = itemsRec.GetArray (allowNulls: true);
             int count = Math.Min (size, rawItems.Length);
             var list = new List<LinkerInfo> (count);
             for (int i = 0; i < count; ++i)
             {
-                if (rawItems.GetValue (i) is not ClassRecord rec)
+                if (rawItems[i] is not ClassRecord rec)
                     continue;
                 string name = null;
                 int offset = 0, len = 0;

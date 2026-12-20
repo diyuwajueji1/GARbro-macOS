@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>GARbro</string>
+    <key>CFBundleExecutable</key>
+    <string>GARbro</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.diyuwajueji1.garbro-macos</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>GARbro</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Game Resource Archive</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>xp3</string>
+                <string>int</string>
+                <string>ypf</string>
+                <string>npa</string>
+                <string>nsa</string>
+                <string>sar</string>
+                <string>rpa</string>
+                <string>rgss3a</string>
+                <string>rgss2a</string>
+                <string>rgssad</string>
+                <string>war</string>
+                <string>arc</string>
+                <string>pak</string>
+                <string>pac</string>
+                <string>pck</string>
+                <string>pfs</string>
+                <string>ald</string>
+                <string>afa</string>
+                <string>dat</string>
+                <string>zip</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

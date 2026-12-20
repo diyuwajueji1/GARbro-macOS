@@ -18,12 +18,18 @@ export DOTNET_NOLOGO=1
 
 MODE="${1:-build}" # build | publish
 CONFIG="${CONFIG:-Release}"
-RID="osx-arm64"
+RID="${RID:-osx-arm64}"
 ENGINE_PROJ="$ROOT_DIR/MacEngine/GARbro.MacEngine.csproj"
 OUT_DIR="$ROOT_DIR/dist/engine"
 
+EXTRA_FLAGS=()
+if [[ "${NO_RESTORE:-0}" == "1" ]]; then
+    EXTRA_FLAGS+=(--no-restore)
+fi
+
 if [[ "$MODE" == "publish" ]]; then
     echo "Publishing self-contained GARbro engine ($RID, $CONFIG) -> $OUT_DIR"
+    rm -rf "$OUT_DIR"
     "$DOTNET_BIN" publish "$ENGINE_PROJ" \
         -c "$CONFIG" \
         -r "$RID" \
@@ -31,13 +37,17 @@ if [[ "$MODE" == "publish" ]]; then
         -p:PublishSingleFile=false \
         -p:PublishTrimmed=false \
         -p:PublishAot=false \
+        "${EXTRA_FLAGS[@]}" \
         -o "$OUT_DIR" \
         -m:1 -nr:false /p:UseSharedCompilation=false
+    rm -f "$OUT_DIR/createdump"
     chmod +x "$OUT_DIR/garbro-cli"
     echo "Published: $OUT_DIR/garbro-cli"
 else
-    echo "Building GARbro core & garbro-cli ($CONFIG)"
+    echo "Building GARbro core & garbro-cli ($CONFIG, $RID)"
     "$DOTNET_BIN" build "$ENGINE_PROJ" \
         -c "$CONFIG" \
+        -r "$RID" \
+        "${EXTRA_FLAGS[@]}" \
         -m:1 -nr:false /p:UseSharedCompilation=false
 fi

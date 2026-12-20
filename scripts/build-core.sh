@@ -11,7 +11,9 @@ if [[ -z "$DOTNET_BIN" ]]; then
     exit 1
 fi
 
-export DOTNET_ROOT="$(cd "$(dirname "$DOTNET_BIN")" && pwd)"
+if [[ -z "${DOTNET_ROOT:-}" ]]; then
+    export DOTNET_ROOT="$(python3 -c 'import os,sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$DOTNET_BIN")"
+fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export DOTNET_NOLOGO=1

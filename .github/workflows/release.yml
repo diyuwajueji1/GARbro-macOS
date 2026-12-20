@@ -1,0 +1,119 @@
+name: Release (macOS arm64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.1.0-alpha.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish macOS arm64 Release
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build & ad-hoc sign standalone GARbro.app and garbro-cli
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.tag }}
+        run: |
+          chmod +x scripts/*.sh scripts/make-icns.py
+          ./scripts/build-macos.sh
+
+      - name: Run macOS regression test suite
+        run: ./scripts/test-macos.sh
+
+      - name: Package DMG, CLI tarball, and SHA256SUMS
+        run: ./scripts/package-release.sh "${{ steps.meta.outputs.tag }}"
+
+      - name: Collect verified engine summary
+        id: summary
+        run: |
+          STATUS_OUT="$(env -i PATH=/usr/bin:/bin dist/GARbro.app/Contents/MacOS/garbro-cli status)"
+          {
+            echo "status<<EOF"
+            echo "$STATUS_OUT"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRE: ${{ steps.meta.outputs.prerelease }}
+          STATUS_TEXT: ${{ steps.summary.outputs.status }}
+        run: |
+          DMG="dist/release/GARbro-macOS-${TAG}-arm64.dmg"
+          TAR="dist/release/garbro-cli-${TAG}-osx-arm64.tar.gz"
+          SUMS="dist/release/SHA256SUMS.txt"
+
+          cat > /tmp/release-notes.md <<EOF
+          ## GARbro for macOS (${TAG}) — Apple Silicon (\`arm64\`)
+
+          Native SwiftUI + AppKit macOS port of [morkt/GARbro](https://github.com/morkt/GARbro) bundling a self-contained \`.NET 10\` \`osx-arm64\` format engine and \`garbro-cli\`. No external .NET runtime, Rosetta, or Wine required.
+
+          ### Downloads
+          - **\`GARbro-macOS-${TAG}-arm64.dmg\`**: Drag-and-drop \`GARbro.app\` (also includes \`GARbro.app/Contents/MacOS/garbro-cli\`)
+          - **\`garbro-cli-${TAG}-osx-arm64.tar.gz\`**: Standalone self-contained command-line tool
+          - **\`SHA256SUMS.txt\`**: SHA-256 checksums
+
+          ### Verified Engine Status (GitHub Actions \`macos-15\` arm64)
+          \`\`\`text
+          ${STATUS_TEXT}
+          \`\`\`
+
+          ### First-Launch Note (Ad-hoc Signed Build)
+          This release is **ad-hoc signed** (not notarized with an Apple Developer ID certificate). When downloaded from a browser, macOS Gatekeeper may block the first launch. After dragging \`GARbro.app\` to \`/Applications\`, run:
+          \`\`\`bash
+          xattr -dr com.apple.quarantine /Applications/GARbro.app
+          \`\`\`
+          Or right-click \`GARbro.app\` → **Open**, or allow it in **System Settings → Privacy & Security**.
+
+          ### Requirements & License
+          - **System**: macOS 14.0+ on Apple Silicon (\`arm64\`) — CI-verified on \`macos-15\`
+          - **License**: **GPL-2.0-only** (\`LICENSE\`), preserving upstream \`morkt/GARbro\` MIT notice (\`LICENSE-UPSTREAM-MIT\`) and third-party notices (\`THIRD_PARTY_NOTICES.md\`)
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$TAR" "$SUMS" --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md
+          else
+            FLAGS=(--title "GARbro for macOS ${TAG}" --notes-file /tmp/release-notes.md)
+            if [[ "$IS_PRE" == "true" ]]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "$DMG" "$TAR" "$SUMS" "${FLAGS[@]}"
+          fi

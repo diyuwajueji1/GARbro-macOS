@@ -22,6 +22,12 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources/engine"
 cp "$SWIFT_BIN" "$APP_BUNDLE/Contents/MacOS/GARbro"
 cp "$ROOT_DIR/MacApp/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+if [[ -n "${APP_VERSION:-}" ]]; then
+    CLEAN_VER="${APP_VERSION#v}"
+    SHORT_VER="${CLEAN_VER%%-*}"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT_VER" "$APP_BUNDLE/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $CLEAN_VER" "$APP_BUNDLE/Contents/Info.plist"
+fi
 cp -R "$ENGINE_DIR/"* "$APP_BUNDLE/Contents/Resources/engine/"
 ln -sf "../Resources/engine/garbro-cli" "$APP_BUNDLE/Contents/MacOS/garbro-cli"
 

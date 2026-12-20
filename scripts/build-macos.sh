@@ -43,15 +43,37 @@ ENTITLEMENTS="$ROOT_DIR/MacApp/Resources/GARbro.entitlements"
 SIGN_FLAGS=(--force --sign "$SIGN_IDENTITY")
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
     SIGN_FLAGS+=(--options runtime --timestamp)
+else
+    SIGN_FLAGS+=(--timestamp=none)
 fi
 
-# Sign nested native dylibs without entitlements, then .NET host with JIT entitlements, then main Swift app bundle
+sign_item() {
+    local target="$1"
+    shift
+    local attempt
+    for attempt in 1 2 3; do
+        if codesign "${SIGN_FLAGS[@]}" ${@+"$@"} "$target"; then
+            return 0
+        fi
+        if [[ "$attempt" -eq 3 ]]; then
+            return 1
+        fi
+        echo "codesign retry $attempt for $target..." >&2
+        sleep 1
+    done
+}
+
+# Strip pre-existing Microsoft signatures on .NET runtime dylibs/host before re-signing inside-out
 find "$APP_BUNDLE/Contents/Resources/engine" -type f -name "*.dylib" | while read -r dylib; do
-    codesign "${SIGN_FLAGS[@]}" "$dylib"
+    codesign --remove-signature "$dylib" 2>/dev/null || true
+    touch "$dylib"
+    sign_item "$dylib"
 done
-codesign "${SIGN_FLAGS[@]}" --entitlements "$ENTITLEMENTS" "$APP_BUNDLE/Contents/Resources/engine/garbro-cli"
-codesign "${SIGN_FLAGS[@]}" "$APP_BUNDLE/Contents/MacOS/GARbro"
-codesign "${SIGN_FLAGS[@]}" "$APP_BUNDLE"
+codesign --remove-signature "$APP_BUNDLE/Contents/Resources/engine/garbro-cli" 2>/dev/null || true
+touch "$APP_BUNDLE/Contents/Resources/engine/garbro-cli"
+sign_item "$APP_BUNDLE/Contents/Resources/engine/garbro-cli" --entitlements "$ENTITLEMENTS"
+sign_item "$APP_BUNDLE/Contents/MacOS/GARbro"
+sign_item "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo ""

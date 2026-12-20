@@ -31,7 +31,9 @@ fi
 
 if [[ "$MODE" == "publish" ]]; then
     echo "Publishing self-contained GARbro engine ($RID, $CONFIG) -> $OUT_DIR"
-    rm -rf "$OUT_DIR"
+    mkdir -p "$ROOT_DIR/dist"
+    STAGE="$(mktemp -d "$ROOT_DIR/dist/.engine-XXXXXX")"
+    trap 'rm -rf "$STAGE"' EXIT
     "$DOTNET_BIN" publish "$ENGINE_PROJ" \
         -c "$CONFIG" \
         -r "$RID" \
@@ -40,10 +42,13 @@ if [[ "$MODE" == "publish" ]]; then
         -p:PublishTrimmed=false \
         -p:PublishAot=false \
         ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \
-        -o "$OUT_DIR" \
+        -o "$STAGE" \
         -m:1 -nr:false /p:UseSharedCompilation=false
-    rm -f "$OUT_DIR/createdump"
-    chmod +x "$OUT_DIR/garbro-cli"
+    rm -f "$STAGE/createdump"
+    chmod +x "$STAGE/garbro-cli"
+    python3 "$ROOT_DIR/scripts/collect-notices.py" "$STAGE"
+    rm -rf "$OUT_DIR"
+    mv "$STAGE" "$OUT_DIR"
     echo "Published: $OUT_DIR/garbro-cli"
 else
     echo "Building GARbro core & garbro-cli ($CONFIG, $RID)"

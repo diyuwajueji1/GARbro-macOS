@@ -218,6 +218,9 @@ namespace GARbro.MacEngine
                 case "navigate":
                     return engine.NavigateToPath(GetString(p, "path"));
 
+                case "restore":
+                    return engine.RestoreLocation(GetStringList(p, "location"));
+
                 case "enter":
                     return engine.EnterEntry(GetString(p, "name"));
 
@@ -238,11 +241,13 @@ namespace GARbro.MacEngine
                     var opts = new ExtractOptionsDto
                     {
                         OutputDirectory = GetString(p, "outputDirectory"),
+                        SessionId = GetString(p, "sessionId") ?? throw new InvalidOperationException("Refresh the archive before extracting."),
+                        ConversionOnly = GetBool(p, "conversionOnly", false),
                         EntryNames = GetStringList(p, "entries"),
                         ConvertImageFormat = GetString(p, "convertImageFormat"),
                         ConvertAudioFormat = GetString(p, "convertAudioFormat"),
                         PreserveStructure = GetBool(p, "preserveStructure", true),
-                        Overwrite = GetBool(p, "overwrite", true),
+                        Overwrite = GetBool(p, "overwrite", false),
                     };
                     return engine.ExtractFromCurrentVfs(opts, (cur, total, item, msg) =>
                     {
@@ -252,7 +257,7 @@ namespace GARbro.MacEngine
 
                 case "convert":
                 {
-                    string outPath = engine.ConvertFile(GetString(p, "inputPath"), GetString(p, "outputPath"), GetString(p, "format"));
+                    string outPath = engine.ConvertFile(GetString(p, "inputPath"), GetString(p, "outputPath"), GetString(p, "format"), ct);
                     return new { outputPath = outPath };
                 }
 
@@ -327,12 +332,18 @@ namespace GARbro.MacEngine
 
         private static List<string> GetStringList(JsonElement p, string key)
         {
-            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.Array)
+            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(key, out var v))
                 return null;
+            // Only an omitted selection means "all". Malformed requests must never expand scope.
+            if (v.ValueKind != JsonValueKind.Array)
+                throw new ArgumentException($"{key} must be an array.");
             var list = new List<string>();
             foreach (var item in v.EnumerateArray())
-                if (item.ValueKind == JsonValueKind.String)
-                    list.Add(item.GetString());
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    throw new ArgumentException($"{key} must contain only strings.");
+                list.Add(item.GetString());
+            }
             return list;
         }
 

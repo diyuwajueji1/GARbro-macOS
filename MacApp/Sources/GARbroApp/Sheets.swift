@@ -213,12 +213,12 @@ struct ExtractSheet: View {
     @ViewState private var convertImage: String = "original"
     @ViewState private var convertAudio: String = "original"
     @ViewState private var preserveStructure: Bool = true
-    @ViewState private var overwrite: Bool = true
+    @ViewState private var overwrite: Bool = false
     @ViewState private var isRunning: Bool = false
     @ViewState private var resultSummary: ExtractSummary?
 
     private let imageTargets = ["original", "PNG", "BMP", "TGA", "JPEG", "TIFF"]
-    private let audioTargets = ["original", "WAV"]
+    private let audioTargets = ["original", "WAV", "OGG"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -253,9 +253,11 @@ struct ExtractSheet: View {
 
             if let summary = resultSummary {
                 HStack(spacing: 8) {
-                    Image(systemName: summary.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(summary.failed == 0 ? .green : .orange)
-                    Text("Extracted \(summary.extracted), skipped \(summary.skipped), failed \(summary.failed).")
+                    Image(systemName: summary.canceled ? "stop.circle" :
+                          (summary.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"))
+                        .foregroundStyle(summary.failed == 0 && !summary.canceled ? .green : .orange)
+                    Text((summary.canceled ? "Canceled. " : "") +
+                         "\(summary.extracted) written (\(summary.converted) converted), \(summary.skipped) skipped, \(summary.failed) failed.")
                         .font(.callout)
                     Spacer()
                     Button("Reveal in Finder") {
@@ -263,15 +265,20 @@ struct ExtractSheet: View {
                     }
                 }
                 .padding(.horizontal, 4)
+                if let error = summary.errors.first { Text(error).font(.callout).foregroundStyle(.red) }
+            } else if let error = vm.errorBanner, !isRunning {
+                Text(error).font(.callout).foregroundStyle(.red)
             }
 
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button(isRunning ? "Cancel" : "Close") {
+                    if isRunning { vm.cancelActiveOperation() } else { dismiss() }
+                }.keyboardShortcut(.cancelAction)
 
                 Button(isRunning ? "Extracting…" : "Extract") {
                     isRunning = true
+                    resultSummary = nil
                     Task {
                         let summary = await vm.runExtract(
                             outputDirectory: outputDir,
@@ -292,6 +299,7 @@ struct ExtractSheet: View {
         }
         .padding(20)
         .frame(width: 500)
+        .interactiveDismissDisabled(isRunning)
         .onAppear {
             onlySelected = !vm.selectedEntryIDs.isEmpty
             if let firstVirtual = vm.listing?.breadcrumbs.first(where: { $0.isVirtual }) {
@@ -327,7 +335,7 @@ struct ConvertMediaSheet: View {
     @ViewState private var isRunning = false
     @ViewState private var statusText: String?
 
-    private let formats = ["PNG", "BMP", "TGA", "JPEG", "TIFF", "WAV"]
+    private let formats = ["PNG", "BMP", "TGA", "JPEG", "TIFF", "WAV", "OGG"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -361,12 +369,15 @@ struct ConvertMediaSheet: View {
 
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isRunning ? "Cancel" : "Close") {
+                    if isRunning { vm.cancelActiveOperation() } else { dismiss() }
+                }.keyboardShortcut(.cancelAction)
                 Button(isRunning ? "Converting…" : "Convert") {
                     isRunning = true
                     Task {
-                        let (ok, fail) = await vm.runConvertSelected(outputDirectory: outputDir, targetFormat: targetFormat)
-                        statusText = "Done: \(ok) converted, \(fail) failed."
+                        statusText = nil
+                        let result = await vm.runConvertSelected(outputDirectory: outputDir, targetFormat: targetFormat)
+                        statusText = result.message + (result.firstError.map { "\n" + $0 } ?? "")
                         isRunning = false
                     }
                 }
@@ -376,6 +387,7 @@ struct ConvertMediaSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .interactiveDismissDisabled(isRunning)
         .onAppear {
             if let cur = vm.listing?.currentPath, !(vm.listing?.isVirtual ?? false) {
                 outputDir = URL(fileURLWithPath: cur).appendingPathComponent("converted").path
@@ -467,8 +479,18 @@ struct CreateArchiveSheet: View {
 
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isCreating ? "Cancel" : "Close") {
+                    if isCreating { vm.cancelActiveOperation() } else { dismiss() }
+                }.keyboardShortcut(.cancelAction)
                 Button(isCreating ? "Creating…" : "Create Archive") {
+                    if FileManager.default.fileExists(atPath: outputArchivePath) {
+                        let alert = NSAlert()
+                        alert.messageText = "Replace the existing archive?"
+                        alert.informativeText = outputArchivePath
+                        alert.addButton(withTitle: "Cancel")
+                        alert.addButton(withTitle: "Replace").hasDestructiveAction = true
+                        guard alert.runModal() == .alertSecondButtonReturn else { return }
+                    }
                     isCreating = true
                     statusText = nil
                     Task {
@@ -479,6 +501,8 @@ struct CreateArchiveSheet: View {
                             options: optionValues
                         ) {
                             statusText = "Created \(URL(fileURLWithPath: res.outputPath).lastPathComponent) with \(res.count) file(s)."
+                        } else {
+                            statusText = vm.errorBanner ?? "Archive creation did not finish."
                         }
                         isCreating = false
                     }
@@ -489,6 +513,7 @@ struct CreateArchiveSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .interactiveDismissDisabled(isCreating)
         .onAppear {
             if vm.listing?.isVirtual == false {
                 let selected = vm.selectedEntries.map(\.name)

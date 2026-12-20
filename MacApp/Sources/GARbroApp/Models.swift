@@ -88,6 +88,8 @@ struct EntryItem: Codable, Identifiable, Hashable, Sendable {
 
 struct DirectoryListing: Codable, Sendable {
     let currentPath: String
+    let location: [String]
+    let sessionId: String
     let isVirtual: Bool
     let archiveTag: String?
     let archiveDescription: String?
@@ -188,6 +190,7 @@ struct ActiveParameterPrompt: Identifiable, Sendable {
 
 struct ExtractSummary: Codable, Sendable {
     let extracted: Int
+    let converted: Int
     let skipped: Int
     let failed: Int
     let canceled: Bool

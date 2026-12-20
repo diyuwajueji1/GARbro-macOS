@@ -363,7 +363,7 @@ try:
     assert os.path.exists(os.path.join(evil_out, "escaped.txt")), "Sanitized file should reside safely inside output directory"
     print("  [PASS] Zip-Slip path traversal containment verified")
 
-    print("\nALL MACOS REGRESSION TESTS PASSED!")
+    print("\nEngine checks passed.")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 PY
@@ -377,5 +377,24 @@ if [[ -d "$APP_BUNDLE" ]]; then
     test -f "$APP_BUNDLE/Contents/Resources/THIRD_PARTY_NOTICES.md"
     test -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
     test -f "$APP_BUNDLE/Contents/Resources/engine/GameData/Formats.dat"
+    NOTICES="$APP_BUNDLE/Contents/Resources/engine/Licenses"
+    test -s "$NOTICES/Upstream-components.txt"
+    test -s "$NOTICES/OggVorbisEncoder.txt"
+    test -s "$NOTICES"/NVorbis-*-LICENSE
+    test -s "$NOTICES"/Microsoft.NETCore.App.Runtime.*-THIRD-PARTY-NOTICES.TXT
     echo "  [PASS] GARbro.app deep strict codesign and bundled resources verified!"
 fi
+
+echo ""
+echo "=== 6. File operations, navigation, cancellation and audio ==="
+CHECK_DIR="$(mktemp -d)"
+trap 'rm -rf "$CHECK_DIR"' EXIT
+RUNNER=""
+if [[ "${#CLI_CMD[@]}" -eq 1 ]]; then
+    RUNNER="$CHECK_DIR/NavigationChecks"
+    swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
+        "$ROOT_DIR"/MacApp/Sources/GARbroApp/{Models,EngineClient,AppViewModel}.swift \
+        "$ROOT_DIR/Tests/NavigationChecks.swift" -o "$RUNNER"
+fi
+python3 "$ROOT_DIR/Tests/mac_operations.py" "$RUNNER" "${CLI_CMD[@]}"
+echo "ALL MACOS REGRESSION TESTS PASSED!"

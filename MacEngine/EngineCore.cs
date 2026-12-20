@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using GameRes;
+using WmaAudio = GameRes.Formats.WmaAudio;
 using GameRes.MacCompat.Imaging;
 using GameRes.MacCompat.Parameters;
 
@@ -53,6 +54,8 @@ namespace GARbro.MacEngine
     public sealed class DirectoryListingDto
     {
         public string CurrentPath { get; set; }
+        public string[] Location { get; set; }
+        public string SessionId { get; set; }
         public bool IsVirtual { get; set; }
         public string ArchiveTag { get; set; }
         public string ArchiveDescription { get; set; }
@@ -117,14 +120,17 @@ namespace GARbro.MacEngine
     {
         public string OutputDirectory { get; set; }
         public List<string> EntryNames { get; set; }
+        public string SessionId { get; set; }
+        public bool ConversionOnly { get; set; }
         public string ConvertImageFormat { get; set; } // e.g. "PNG", "BMP", "TGA", "JPEG", "TIFF", or null/empty for raw
-        public string ConvertAudioFormat { get; set; } // e.g. "WAV", or null/empty for raw
+        public string ConvertAudioFormat { get; set; } // "WAV", "OGG", or null for raw
         public bool PreserveStructure { get; set; } = true;
-        public bool Overwrite { get; set; } = true;
+        public bool Overwrite { get; set; }
     }
 
     public sealed class ExtractSummaryDto
     {
+        public int Converted { get; set; }
         public int Extracted { get; set; }
         public int Skipped { get; set; }
         public int Failed { get; set; }
@@ -342,6 +348,29 @@ namespace GARbro.MacEngine
         // VFS Navigation (Serialized by caller in RPC mode)
         // ---------------------------------------------------------------------
 
+        // Immutable location components are separate from the human-readable path.
+        private string m_sessionId = Guid.NewGuid().ToString("N");
+        private void InvalidateListing() => m_sessionId = Guid.NewGuid().ToString("N");
+
+        public DirectoryListingDto RestoreLocation(List<string> location)
+        {
+            if (location == null || location.Count == 0 || !Path.IsPathFullyQualified(location[0]))
+                throw new ArgumentException("Invalid location.");
+            if (location.Count == 1)
+                return NavigateToPath(location[0]);
+
+            var parts = location.ToArray();
+            InvalidateListing();
+            var current = VFS.FullPath.ToArray();
+            if (current.Length == 1 || current[0] != parts[0])
+            {
+                ResetToPhysical();
+                VFS.Top.CurrentDirectory = Path.GetDirectoryName(parts[0]);
+            }
+            VFS.FullPath = parts;
+            return GetCurrentListing();
+        }
+
         public DirectoryListingDto NavigateToPath(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -349,7 +378,7 @@ namespace GARbro.MacEngine
 
             path = Path.GetFullPath(path);
 
-            // Reset VFS back to physical root cleanly
+            InvalidateListing();
             ResetToPhysical();
 
             if (Directory.Exists(path))
@@ -378,6 +407,7 @@ namespace GARbro.MacEngine
             if (entryName == "..")
                 return GoUp();
 
+            InvalidateListing();
             if (!VFS.IsVirtual && Directory.Exists(entryName))
             {
                 VFS.Top.CurrentDirectory = entryName;
@@ -391,6 +421,7 @@ namespace GARbro.MacEngine
 
         public DirectoryListingDto GoUp()
         {
+            InvalidateListing();
             if (VFS.IsVirtual)
             {
                 VFS.ChDir(new SubDirEntry(".."));
@@ -408,18 +439,15 @@ namespace GARbro.MacEngine
 
         public DirectoryListingDto PopToDepth(int depth)
         {
+            var current = VFS.FullPath.ToArray();
             if (depth <= 0)
             {
+                InvalidateListing();
                 ResetToPhysical();
                 return GetCurrentListing();
             }
-            while (VFS.Count > depth + 1)
-            {
-                VFS.ChDir(new SubDirEntry(".."));
-                if (VFS.IsVirtual && !string.IsNullOrEmpty(VFS.Top.CurrentDirectory))
-                    VFS.Top.CurrentDirectory = "";
-            }
-            return GetCurrentListing();
+            if (depth >= current.Length) return GetCurrentListing();
+            return RestoreLocation(current.Take(depth).Append("").ToList());
         }
 
         public void ResetToPhysical()
@@ -439,6 +467,8 @@ namespace GARbro.MacEngine
             var listing = new DirectoryListingDto
             {
                 CurrentPath = FormatDisplayPath(fullPath),
+                Location = fullPath,
+                SessionId = m_sessionId,
                 IsVirtual = VFS.IsVirtual,
                 ArchiveTag = VFS.CurrentArchive?.Tag,
                 ArchiveDescription = VFS.CurrentArchive?.Description,
@@ -478,15 +508,15 @@ namespace GARbro.MacEngine
                         Depth = i + 1,
                     });
                 }
-                string sub = fullPath[fullPath.Length - 1];
-                if (!string.IsNullOrEmpty(sub))
+                var subdirs = fullPath[^1].Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < subdirs.Length; ++i)
                 {
                     listing.Breadcrumbs.Add(new BreadcrumbDto
                     {
-                        Label = sub.Replace('\\', '/'),
-                        Path = sub,
+                        Label = subdirs[i],
+                        Path = string.Join("/", subdirs.Take(i + 1)),
                         IsVirtual = true,
-                        Depth = fullPath.Length,
+                        Depth = fullPath.Length + i,
                     });
                 }
             }
@@ -495,7 +525,7 @@ namespace GARbro.MacEngine
             {
                 bool isDir = entry is SubDirEntry;
                 string normName = entry.Name;
-                string displayName = GetDisplayName(normName, VFS.IsVirtual ? VFS.Top.CurrentDirectory : VFS.Top.CurrentDirectory);
+                string displayName = GetDisplayName(normName, VFS.Top.CurrentDirectory);
                 if (!VFS.IsVirtual && displayName.StartsWith(".", StringComparison.Ordinal) && displayName != "..")
                     continue; // hide macOS dotfiles (.DS_Store, etc.) in physical browser
 
@@ -544,7 +574,7 @@ namespace GARbro.MacEngine
                 return "script";
             if (ext is "png" or "jpg" or "jpeg" or "bmp" or "tga" or "tif" or "tiff" or "gif" or "webp" or "psd")
                 return "image";
-            if (ext is "wav" or "ogg" or "mp3" or "aiff" or "aif" or "flac" or "opus" or "m4a")
+            if (ext is "wma" or "wav" or "ogg" or "mp3" or "aiff" or "aif" or "flac" or "opus" or "m4a")
                 return "audio";
             return "";
         }
@@ -614,7 +644,7 @@ namespace GARbro.MacEngine
                 {
                     ct.ThrowIfCancellationRequested();
                     using var bin = VFS.OpenBinaryStream(entry);
-                    using var sound = AudioFormat.Read(bin);
+                    using var sound = ReadAudio(bin, ct);
                     if (sound != null)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -644,6 +674,7 @@ namespace GARbro.MacEngine
                     }
                 }
                 catch (OperationCanceledException) { throw; }
+                catch (NotSupportedException) when (ext == "wma") { throw; }
                 catch
                 {
                     // Fall through to text/hex preview
@@ -655,29 +686,32 @@ namespace GARbro.MacEngine
             const int MaxTextBytes = 512 * 1024;
             const int MaxHexBytes = 16 * 1024;
             byte[] sample;
-            long totalLen = entry.Size;
-            bool truncated = false;
-
+            long totalLen = entry is PackedEntry packed && packed.UnpackedSize > 0
+                ? packed.UnpackedSize : entry.Size;
+            bool truncated;
             using (var stream = VFS.OpenStream(entry))
             {
-                if (stream.CanSeek) totalLen = stream.Length;
-                int toRead = (int)Math.Min(MaxTextBytes, totalLen > 0 ? totalLen : MaxTextBytes);
-                sample = new byte[toRead];
+                // Compressed byte counts say nothing about a non-seekable stream's length.
+                sample = new byte[MaxTextBytes + 1];
                 int got = 0;
-                while (got < toRead)
+                while (got < sample.Length)
                 {
-                    int n = stream.Read(sample, got, toRead - got);
-                    if (n <= 0) break;
+                    ct.ThrowIfCancellationRequested();
+                    int n = stream.Read(sample, got, sample.Length - got);
+                    if (n == 0) break;
                     got += n;
                 }
-                if (got < sample.Length)
-                    Array.Resize(ref sample, got);
-                truncated = totalLen > sample.Length;
+                truncated = got > MaxTextBytes;
+                totalLen = truncated ? Math.Max(totalLen, got) : got;
+                Array.Resize(ref sample, Math.Min(got, MaxTextBytes));
             }
 
-            Encoding enc = ResolveEncoding(textEncoding, sample, out string resolvedEncName);
+            Encoding enc = ResolveEncoding(textEncoding, sample, truncated, out string resolvedEncName);
             bool looksText = effectiveType == "script" || IsLikelyText(sample, enc);
-            string textContent = enc.GetString(sample);
+            // Keep a final partial multi-byte character in the decoder when preview is capped.
+            var chars = new char[enc.GetMaxCharCount(sample.Length)];
+            int decoded = enc.GetDecoder().GetChars(sample, 0, sample.Length, chars, 0, !truncated);
+            string textContent = new string(chars, 0, decoded);
             string hexDump = BuildHexDump(sample, Math.Min(sample.Length, MaxHexBytes));
 
             return new PreviewResultDto
@@ -712,7 +746,7 @@ namespace GARbro.MacEngine
             return path;
         }
 
-        private static Encoding ResolveEncoding(string requested, byte[] sample, out string resolvedName)
+        private static Encoding ResolveEncoding(string requested, byte[] sample, bool truncated, out string resolvedName)
         {
             string req = (requested ?? "auto").Trim().ToLowerInvariant();
             if (req == "auto")
@@ -728,7 +762,7 @@ namespace GARbro.MacEngine
                 try
                 {
                     var utf8Strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
-                    utf8Strict.GetString(sample);
+                    utf8Strict.GetDecoder().GetCharCount(sample, 0, sample.Length, !truncated);
                     resolvedName = "utf-8";
                     return Encoding.UTF8;
                 }
@@ -797,7 +831,7 @@ namespace GARbro.MacEngine
         }
 
         // ---------------------------------------------------------------------
-        // Extract (from current VFS archive or physical file)
+        // Extract from the currently listed archive
         // ---------------------------------------------------------------------
 
         public ExtractSummaryDto ExtractFromCurrentVfs(
@@ -805,119 +839,87 @@ namespace GARbro.MacEngine
             Action<int, int, string, string> onProgress = null,
             CancellationToken ct = default)
         {
+            if (!VFS.IsVirtual || opts.SessionId != m_sessionId)
+                throw new InvalidOperationException("The archive changed. Refresh the listing and select the entries again.");
             if (string.IsNullOrWhiteSpace(opts.OutputDirectory))
                 throw new ArgumentException("Output directory is required.");
 
             string outDir = Path.GetFullPath(opts.OutputDirectory);
-            Directory.CreateDirectory(outDir);
+            string imageTag = opts.ConvertImageFormat?.ToUpperInvariant();
+            string audioTag = opts.ConvertAudioFormat?.ToUpperInvariant();
+            if (imageTag == "ORIGINAL") imageTag = null;
+            if (audioTag == "ORIGINAL") audioTag = null;
+            var imageFormat = imageTag == null ? null : ImageFormat.FindByTag(imageTag);
+            if (imageTag != null && imageFormat?.CanWrite != true)
+                throw new ArgumentException($"Unsupported image output: {imageTag}");
+            if (audioTag != null && audioTag != "WAV" && audioTag != "OGG")
+                throw new ArgumentException($"Unsupported audio output: {audioTag}");
+            if (opts.ConversionOnly && (imageTag == null) == (audioTag == null))
+                throw new ArgumentException("Choose exactly one conversion target.");
 
-            ImageFormat targetImgFmt = null;
-            if (!string.IsNullOrWhiteSpace(opts.ConvertImageFormat) &&
-                !string.Equals(opts.ConvertImageFormat, "original", StringComparison.OrdinalIgnoreCase))
-            {
-                targetImgFmt = ImageFormat.FindByTag(opts.ConvertImageFormat.ToUpperInvariant());
-                if (targetImgFmt == null || !targetImgFmt.CanWrite)
-                    throw new ArgumentException($"Unsupported writable image format: {opts.ConvertImageFormat}");
-            }
-
-            bool convertAudioToWav = string.Equals(opts.ConvertAudioFormat, "WAV", StringComparison.OrdinalIgnoreCase);
-
-            List<Entry> targets = ResolveExtractionTargets(opts.EntryNames);
+            var targets = ResolveExtractionTargets(opts.EntryNames);
             var summary = new ExtractSummaryDto { OutputDirectory = outDir };
+            if (targets.Count == 0) return summary;
+            Directory.CreateDirectory(outDir);
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string prevCwd = Directory.GetCurrentDirectory();
-
             try
             {
                 Directory.SetCurrentDirectory(outDir);
                 for (int i = 0; i < targets.Count; i++)
                 {
-                    if (ct.IsCancellationRequested)
-                    {
-                        summary.Canceled = true;
-                        break;
-                    }
                     var entry = targets[i];
-                    onProgress?.Invoke(i + 1, targets.Count, entry.Name, $"Extracting {entry.Name}");
                     try
                     {
-                        string relPath = opts.PreserveStructure
-                            ? entry.Name
-                            : Path.GetFileName(entry.Name.Replace('\\', '/'));
+                        ct.ThrowIfCancellationRequested();
+                        onProgress?.Invoke(i + 1, targets.Count, entry.Name, $"Extracting {entry.Name}");
+                        string relative = opts.PreserveStructure ? entry.Name : Path.GetFileName(entry.Name.Replace('\\', '/'));
+                        string type = string.IsNullOrEmpty(entry.Type) ? GuessType(entry.Name) : entry.Type;
+                        bool image = imageFormat != null && (opts.ConversionOnly || type == "image");
+                        bool audio = audioTag != null && (opts.ConversionOnly || type == "audio");
+                        if (image)
+                            relative = Path.ChangeExtension(relative, imageFormat.Extensions.FirstOrDefault() ?? imageTag.ToLowerInvariant());
+                        else if (audio)
+                            relative = Path.ChangeExtension(relative, audioTag.ToLowerInvariant());
 
-                        bool wroteConverted = false;
-
-                        // Image conversion
-                        if (targetImgFmt != null && (entry.Type == "image" || string.IsNullOrEmpty(entry.Type)))
+                        string original = PhysicalFileSystem.CreatePath(relative);
+                        string output = original;
+                        // Never replace a file produced earlier in the same batch, even in overwrite mode.
+                        int suffix = 2;
+                        while (!reserved.Add(output.Normalize()))
                         {
-                            try
+                            string leaf = $"{Path.GetFileNameWithoutExtension(original)} ({suffix++}){Path.GetExtension(original)}";
+                            output = Path.Combine(Path.GetDirectoryName(original), leaf);
+                        }
+                        if (SamePath(output, VFS.FullPath.First()))
+                            throw new IOException("The output would replace the open archive.");
+                        if (!opts.Overwrite && File.Exists(output))
+                        {
+                            summary.Skipped++;
+                            continue;
+                        }
+
+                        WriteAtomically(output, opts.Overwrite, ct, dest =>
+                        {
+                            if (image)
                             {
                                 using var dec = VFS.OpenImage(entry);
-                                if (dec?.Image?.Bitmap != null)
-                                {
-                                    string ext = targetImgFmt.Extensions.FirstOrDefault() ?? targetImgFmt.Tag.ToLowerInvariant();
-                                    string outRel = Path.ChangeExtension(relPath, "." + ext);
-                                    string outPath = PhysicalFileSystem.CreatePath(outRel);
-                                    if (!opts.Overwrite && File.Exists(outPath))
-                                    {
-                                        summary.Skipped++;
-                                    }
-                                    else
-                                    {
-                                        using var outFs = File.Create(outPath);
-                                        targetImgFmt.Write(outFs, dec.Image);
-                                        summary.Extracted++;
-                                    }
-                                    wroteConverted = true;
-                                }
+                                var data = dec?.Image ?? throw new InvalidDataException("Unable to decode image.");
+                                imageFormat.Write(dest, data);
                             }
-                            catch (OperationCanceledException) { throw; }
-                            catch { /* fall back to raw extraction */ }
-                        }
-
-                        // Audio conversion to WAV
-                        if (!wroteConverted && convertAudioToWav && (entry.Type == "audio" || string.IsNullOrEmpty(entry.Type)))
-                        {
-                            try
+                            else if (audio)
                             {
-                                using var bin = VFS.OpenBinaryStream(entry);
-                                using var snd = AudioFormat.Read(bin);
-                                if (snd != null)
-                                {
-                                    string outRel = Path.ChangeExtension(relPath, ".wav");
-                                    string outPath = PhysicalFileSystem.CreatePath(outRel);
-                                    if (!opts.Overwrite && File.Exists(outPath))
-                                    {
-                                        summary.Skipped++;
-                                    }
-                                    else
-                                    {
-                                        using var outFs = File.Create(outPath);
-                                        AudioFormat.Wav.Write(snd, outFs);
-                                        summary.Extracted++;
-                                    }
-                                    wroteConverted = true;
-                                }
-                            }
-                            catch (OperationCanceledException) { throw; }
-                            catch { /* fall back to raw extraction */ }
-                        }
-
-                        // Raw byte-exact extraction
-                        if (!wroteConverted)
-                        {
-                            string outPath = PhysicalFileSystem.CreatePath(relPath);
-                            if (!opts.Overwrite && File.Exists(outPath))
-                            {
-                                summary.Skipped++;
+                                using var input = VFS.OpenBinaryStream(entry);
+                                WriteAudio(input, dest, audioTag, ct);
                             }
                             else
                             {
                                 using var src = VFS.OpenStream(entry);
-                                using var dst = File.Create(outPath);
-                                src.CopyTo(dst);
-                                summary.Extracted++;
+                                src.CopyToAsync(dest, 81920, ct).GetAwaiter().GetResult();
                             }
-                        }
+                        });
+                        if (image || audio) summary.Converted++;
+                        summary.Extracted++;
                     }
                     catch (OperationCanceledException)
                     {
@@ -932,17 +934,50 @@ namespace GARbro.MacEngine
                     }
                 }
             }
-            finally
-            {
-                Directory.SetCurrentDirectory(prevCwd);
-            }
-
+            finally { Directory.SetCurrentDirectory(prevCwd); }
             return summary;
+        }
+
+        private static bool SamePath(string a, string b) =>
+            string.Equals(Path.GetFullPath(a).Normalize(), Path.GetFullPath(b).Normalize(), StringComparison.OrdinalIgnoreCase);
+
+        private static void WriteAtomically(string path, bool overwrite, CancellationToken ct, Action<Stream> writer)
+        {
+            ct.ThrowIfCancellationRequested();
+            string dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            Directory.CreateDirectory(dir);
+            if (new FileInfo(path).LinkTarget != null)
+                throw new IOException("Refusing to replace a symbolic link.");
+            if (!overwrite && File.Exists(path))
+                throw new IOException("Output already exists.");
+            string temp = Path.Combine(dir, ".garbro-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                using (stream) writer(stream);
+                ct.ThrowIfCancellationRequested();
+                File.Move(temp, path, overwrite);
+            }
+            catch
+            {
+                File.Delete(temp);
+                throw;
+            }
+        }
+
+        private static SoundInput ReadAudio(IBinaryStream input, CancellationToken ct) =>
+            input.Signature == WmaAudio.AsfSignature ? WmaAudio.Decode(input, ct) : AudioFormat.Read(input);
+
+        private static void WriteAudio(IBinaryStream input, Stream dest, string tag, CancellationToken ct)
+        {
+            using var sound = ReadAudio(input, ct) ?? throw new InvalidDataException("Unable to decode audio.");
+            if (tag == "OGG") VorbisWriter.Encode(sound, dest, ct);
+            else AudioFormat.Wav.Write(sound, dest);
         }
 
         private static List<Entry> ResolveExtractionTargets(List<string> entryNames)
         {
-            if (entryNames == null || entryNames.Count == 0)
+            if (entryNames == null)
             {
                 return VFS.Top.GetFilesRecursive().Where(e => e is not SubDirEntry).ToList();
             }
@@ -964,60 +999,38 @@ namespace GARbro.MacEngine
                     resolved.Add(entry);
                 }
             }
-            return resolved;
+            return resolved.Distinct().ToList();
         }
 
         // ---------------------------------------------------------------------
         // Convert single file (image or audio)
         // ---------------------------------------------------------------------
 
-        public string ConvertFile(string inputPath, string outputPath, string targetFormatTag)
+        public string ConvertFile(string inputPath, string outputPath, string targetFormatTag,
+                                  CancellationToken ct = default, bool overwrite = false)
         {
             inputPath = Path.GetFullPath(inputPath);
-            if (!File.Exists(inputPath))
-                throw new FileNotFoundException("Input file not found.", inputPath);
-
+            outputPath = Path.GetFullPath(outputPath);
+            if (SamePath(inputPath, outputPath)) throw new IOException("Input and output must be different files.");
             string tag = targetFormatTag.Trim().ToUpperInvariant();
             if (tag == "JPG") tag = "JPEG";
             if (tag == "TIF") tag = "TIFF";
-
-            var imgFmt = ImageFormat.FindByTag(tag);
-            if (imgFmt != null && imgFmt.CanWrite)
+            using var fs = File.OpenRead(inputPath);
+            using var bin = new BinaryStream(fs, inputPath);
+            WriteAtomically(outputPath, overwrite, ct, dest =>
             {
-                using var fs = File.OpenRead(inputPath);
-                using var bin = new BinaryStream(fs, inputPath);
-                var imgData = ImageFormat.Read(bin);
-                if (imgData == null)
-                    throw new InvalidFormatException($"Unrecognized image format: {inputPath}");
-
-                string outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-                if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
-                using var outFs = File.Create(outputPath);
-                imgFmt.Write(outFs, imgData);
-                return outputPath;
-            }
-
-            if (tag == "WAV")
-            {
-                using var fs = File.OpenRead(inputPath);
-                using var bin = new BinaryStream(fs, inputPath);
-                using var sound = AudioFormat.Read(bin);
-                if (sound == null)
-                    throw new InvalidFormatException($"Unrecognized audio format: {inputPath}");
-
-                string outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-                if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
-                using var outFs = File.Create(outputPath);
-                AudioFormat.Wav.Write(sound, outFs);
-                return outputPath;
-            }
-
-            throw new NotSupportedException($"Unsupported target conversion format: {targetFormatTag}. Supported: PNG, BMP, TGA, JPEG, TIFF, WAV.");
+                if (tag == "WAV" || tag == "OGG")
+                {
+                    WriteAudio(bin, dest, tag, ct);
+                    return;
+                }
+                var fmt = ImageFormat.FindByTag(tag);
+                if (fmt?.CanWrite != true) throw new NotSupportedException($"Unsupported conversion format: {tag}");
+                var image = ImageFormat.Read(bin) ?? throw new InvalidFormatException($"Unrecognized image: {inputPath}");
+                fmt.Write(dest, image);
+            });
+            return outputPath;
         }
-
-        // ---------------------------------------------------------------------
-        // Create / Repack Archive
-        // ---------------------------------------------------------------------
 
         public int CreateArchive(
             string outputArchivePath,
@@ -1037,72 +1050,71 @@ namespace GARbro.MacEngine
                 provider.ApplyValues(optionsDict);
             var resOptions = widget != null ? fmt.GetOptions(widget) : fmt.GetDefaultOptions();
 
-            // Gather files cleanly relative to common base directory so archive entry names are clean
-            var resolvedPaths = inputPaths.Select(Path.GetFullPath).ToList();
-            string baseDir;
-            var entries = new List<Entry>();
-
-            if (resolvedPaths.Count == 1 && Directory.Exists(resolvedPaths[0]))
-            {
-                baseDir = resolvedPaths[0];
-                foreach (var file in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
-                {
-                    if (Path.GetFileName(file).StartsWith(".", StringComparison.Ordinal))
-                        continue;
-                    string rel = Path.GetRelativePath(baseDir, file);
-                    entries.Add(new Entry { Name = rel, Size = (uint)Math.Min(new FileInfo(file).Length, uint.MaxValue) });
-                }
-            }
-            else
-            {
-                baseDir = Path.GetDirectoryName(resolvedPaths[0]) ?? Directory.GetCurrentDirectory();
-                foreach (var p in resolvedPaths)
-                {
-                    if (Directory.Exists(p))
-                    {
-                        foreach (var file in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
-                        {
-                            if (Path.GetFileName(file).StartsWith(".", StringComparison.Ordinal))
-                                continue;
-                            string rel = Path.GetRelativePath(baseDir, file);
-                            entries.Add(new Entry { Name = rel, Size = (uint)Math.Min(new FileInfo(file).Length, uint.MaxValue) });
-                        }
-                    }
-                    else if (File.Exists(p))
-                    {
-                        string rel = Path.GetRelativePath(baseDir, p);
-                        entries.Add(new Entry { Name = rel, Size = (uint)Math.Min(new FileInfo(p).Length, uint.MaxValue) });
-                    }
-                }
-            }
-
-            if (entries.Count == 0)
-                throw new InvalidOperationException("No input files found to pack.");
-
+            // GARbro's format writers read Entry.Name relative to the working directory.
+            // Use a common base and keep absolute source names separate until validation finishes.
+            var sources = inputPaths.Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)))
+                .Distinct(StringComparer.Ordinal).ToList();
+            if (sources.Count == 0) throw new ArgumentException("No inputs.");
             string outFull = Path.GetFullPath(outputArchivePath);
-            string outDir = Path.GetDirectoryName(outFull);
-            if (!string.IsNullOrEmpty(outDir))
-                Directory.CreateDirectory(outDir);
+            var inputs = new HashSet<string>(StringComparer.Ordinal);
+            var files = new List<string>();
+            foreach (var p in sources)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (File.Exists(p))
+                {
+                    if (SamePath(p, outFull))
+                        throw new IOException("The output archive is also an input file.");
+                    if (inputs.Add(p)) files.Add(p);
+                }
+                else if (Directory.Exists(p))
+                {
+                    var scan = new EnumerationOptions {
+                        RecurseSubdirectories = true, IgnoreInaccessible = false,
+                        AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden
+                    };
+                    foreach (var file in Directory.EnumerateFiles(p, "*", scan))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!Path.GetFileName(file).StartsWith(".", StringComparison.Ordinal) && !SamePath(file, outFull) && inputs.Add(file)) files.Add(file);
+                    }
+                }
+                else throw new FileNotFoundException($"Missing input: {p}", p);
+            }
+            if (files.Count == 0) throw new InvalidOperationException("No input files found to pack.");
+            string baseDir = sources.Count == 1 && Directory.Exists(sources[0]) ? sources[0] :
+                Path.GetDirectoryName(sources[0]) ?? Path.GetPathRoot(sources[0]);
+            foreach (var source in sources.Skip(1))
+            {
+                while (!source.StartsWith(Path.EndsInDirectorySeparator(baseDir) ? baseDir : baseDir + "/", StringComparison.Ordinal))
+                    baseDir = Path.GetDirectoryName(baseDir) ?? throw new ArgumentException("No common source folder.");
+            }
+
+            var entries = new List<Entry>();
+            foreach (string file in files)
+            {
+                string rel = Path.GetRelativePath(baseDir, file);
+                if (Path.IsPathRooted(rel) || rel == ".." || rel.StartsWith("../", StringComparison.Ordinal) || rel.Contains('\\'))
+                    throw new InvalidDataException($"Invalid archive path: {rel}");
+                long size = new FileInfo(file).Length;
+                if (size > uint.MaxValue) throw new IOException($"File too large for this archive writer: {rel}");
+                entries.Add(new Entry { Name = rel, Size = (uint)size });
+            }
 
             string prevCwd = Directory.GetCurrentDirectory();
             try
             {
                 Directory.SetCurrentDirectory(baseDir);
-                int total = entries.Count;
-                using var outFs = File.Create(outFull);
-                fmt.Create(outFs, entries, resOptions, (i, entry, msg) =>
-                {
-                    if (ct.IsCancellationRequested)
-                        return ArchiveOperation.Abort;
-                    onProgress?.Invoke(i, total, entry?.Name ?? "", msg ?? "Packing...");
-                    return ArchiveOperation.Continue;
-                });
+                WriteAtomically(outFull, true, ct, destination =>
+                    fmt.Create(destination, entries, resOptions, (i, entry, msg) =>
+                    {
+                        // Some original writers ignore the return value of EntryCallback.
+                        ct.ThrowIfCancellationRequested();
+                        onProgress?.Invoke(i, entries.Count, entry?.Name ?? "", msg ?? "Packing...");
+                        return ArchiveOperation.Continue;
+                    }));
             }
-            finally
-            {
-                Directory.SetCurrentDirectory(prevCwd);
-            }
-
+            finally { Directory.SetCurrentDirectory(prevCwd); }
             return entries.Count;
         }
 

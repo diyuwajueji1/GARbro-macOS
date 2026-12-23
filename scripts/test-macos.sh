@@ -209,19 +209,27 @@ try:
                 assert b1 == b2, f"{fmt}: byte mismatch on {rel} ({len(b1)} vs {len(b2)})"
         print(f"  [PASS] {fmt}: create -> list ({arc_fmt}, {cnt} entries) -> byte-exact extract (PNG + WAV + Shift-JIS)")
 
-    # 4b) Verify CxEncryption (OnDeserialized callback in Formats.dat v148) end-to-end create -> decrypt -> preview!
+    # 4b) Verify CxEncryption (OnDeserialized callback in Formats.dat v148) AND >128KB zlib-compressed
+    #     multi-chunk extraction (guards against .NET 6+ DeflateStream partial-read truncation in ZLibStream/Xp3Stream)
+    big_tjs = os.path.join(src, "script", "big_window.tjs")
+    big_payload = ("// GARbro .NET 10 ZLibStream full-read regression check\r\n" * 4500).encode("utf-8")
+    assert len(big_payload) > 200_000
+    with open(big_tjs, "wb") as f:
+        f.write(big_payload)
     cx_scheme = "9 -Nine- Kokonotsu Kokonoka Kokonoiro"
     cx_xp3 = os.path.join(work, "sample_cx_nine.xp3")
-    run("create", cx_xp3, "--format", "XP3", src, "--option", f"scheme={cx_scheme}", "--option", "retainStructure=true")
+    run("create", cx_xp3, "--format", "XP3", src, "--option", f"scheme={cx_scheme}", "--option", "retainStructure=true", "--option", "compressContents=true")
     cx_out = os.path.join(work, "ext_cx_nine")
     run("extract", cx_xp3, "-o", cx_out, "--scheme", cx_scheme)
-    for rel in ["cg/sprite_テスト.png", "voice/bgm.wav", "script/scene01.ks"]:
+    for rel in ["cg/sprite_テスト.png", "voice/bgm.wav", "script/scene01.ks", "script/big_window.tjs"]:
         base = os.path.basename(rel).lower()
         found = [os.path.join(dp, fn) for dp, _, fns in os.walk(cx_out) for fn in fns if fn.lower() == base]
         assert found, f"CxEncryption XP3: missing extracted file {rel}"
         with open(os.path.join(src, rel), "rb") as f1, open(found[0], "rb") as f2:
-            assert f1.read() == f2.read(), f"CxEncryption XP3: byte mismatch on {rel}"
-    print(f"  [PASS] XP3 CxEncryption ({cx_scheme}): Formats.dat [OnDeserialized] + byte-exact decrypt verified")
+            b1, b2 = f1.read(), f2.read()
+            assert b1 == b2, f"CxEncryption XP3: byte mismatch on {rel} ({len(b1)} vs {len(b2)})"
+    os.remove(big_tjs)
+    print(f"  [PASS] XP3 CxEncryption ({cx_scheme}) + 250KB zlib full-read: byte-exact decrypt verified")
 
     # 5) Image conversions: PNG -> TGA, BMP, TIFF, JPEG, and TGA -> PNG round-trip
     for tgt in ["TGA", "BMP", "TIFF", "JPEG"]:

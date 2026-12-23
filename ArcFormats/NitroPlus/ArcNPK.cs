@@ -526,8 +526,10 @@ namespace GameRes.Formats.NitroPlus
                     offset += read;
                     count -= read;
                 }
-                if (0 != count)
+                else
+                {
                     NextSegment();
+                }
             }
             return total;
         }

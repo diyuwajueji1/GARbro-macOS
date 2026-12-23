@@ -154,8 +154,36 @@ namespace GameRes.Compression
 
         public override int Read (byte[] buffer, int offset, int count)
         {
-            return m_stream.Read (buffer, offset, count);
+            // .NET 6+ DeflateStream.Read may return partial reads before EOF; loop to preserve
+            // .NET Framework full-fill semantics relied upon across GARbro format handlers.
+            int total = 0;
+            while (count > 0)
+            {
+                int read = m_stream.Read (buffer, offset, count);
+                if (0 == read)
+                    break;
+                total += read;
+                offset += read;
+                count -= read;
+            }
+            return total;
         }
+
+#if NET6_0_OR_GREATER
+        public override int Read (Span<byte> buffer)
+        {
+            int total = 0;
+            while (!buffer.IsEmpty)
+            {
+                int read = m_stream.Read (buffer);
+                if (0 == read)
+                    break;
+                total += read;
+                buffer = buffer.Slice (read);
+            }
+            return total;
+        }
+#endif
 
         public override int ReadByte ()
         {

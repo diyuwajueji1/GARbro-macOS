@@ -15,7 +15,7 @@ Both [release packages](https://github.com/diyuwajueji1/GARbro-macOS/releases) i
 | `.dmg` | Drag `GARbro.app` to Applications. The app includes `garbro-cli`. |
 | `.tar.gz` | Extract the standalone CLI and keep the executable and its supporting files together. |
 
-Alpha builds are ad hoc signed and have not been notarized by Apple. macOS may block the first launch.
+Release builds are ad hoc signed and have not been notarized by Apple. macOS may block the first launch.
 
 ## Features
 
@@ -27,6 +27,26 @@ Alpha builds are ad hoc signed and have not been notarized by Apple. macOS may b
 WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr/local/bin/ffmpeg`. For other installations, set `GARBRO_FFMPEG` to the absolute path of the executable.
 
 The [upstream format list](https://morkt.github.io/GARbro/supported.html) describes the Windows version. On macOS, regression tests cover archive creation and byte-for-byte extraction for XP3, ZIP, RPA, NSA, SAR and YPF. Compatibility may vary by game.
+
+## Browsing archives
+
+Double-click an archive or drop it onto the window. Select a file on the left to preview it on the right. Double-click `..` to go up one level. To see file offsets, Control-click a column header and enable **Offset**.
+
+| Action | Shortcut |
+| --- | --- |
+| Open an archive or folder | ⌘O |
+| Edit the path | ⌘L |
+| Open selection / go up | Return / ⌘↑ |
+| Back / forward | ⌘[ / ⌘] |
+| Next item in the file list | Space |
+| Add matching names to the selection, e.g. `*.png` | ⇧⌘M |
+| Create an archive | F3 or ⇧⌘N |
+| Extract | F4 or ⌘E |
+| Refresh | F5 or ⌘R |
+| Convert selected files | F6 or ⇧⌘K |
+| Show or hide the preview | ⌥⌘P |
+
+With a filter active and nothing selected, **Extract** defaults to the visible files only. Selecting a folder includes its contents, even if individual files do not match the filter. Check the scope in the extraction dialog before proceeding.
 
 ## Command line
 

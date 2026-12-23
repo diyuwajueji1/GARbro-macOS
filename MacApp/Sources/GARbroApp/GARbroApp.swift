@@ -32,9 +32,9 @@ struct GARbroMacApp: App {
     @ViewState private var vm = AppViewModel()
 
     var body: some Scene {
-        WindowGroup("GARbro") {
+        Window("GARbro", id: "main") {
             ContentView(vm: vm)
-                .frame(minWidth: 960, minHeight: 620)
+                .frame(minWidth: 820, minHeight: 510)
                 .task {
                     appDelegate.onOpenURLs = { urls in
                         if let first = urls.first {
@@ -53,24 +53,32 @@ struct GARbroMacApp: App {
                 }
         }
         .windowStyle(.titleBar)
-        .defaultSize(width: 1220, height: 760)
+        .defaultSize(width: 1130, height: 700)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open Archive or Folder…") { vm.presentOpenPanel() }
                     .keyboardShortcut("o", modifiers: .command)
+                    .disabled(!vm.canBrowse)
+                Menu("Open Recent") { RecentItems(vm: vm) }
+                    .disabled(!vm.canBrowse || vm.recentPaths.isEmpty)
+                Button("Open Selection") {
+                    if let item = vm.focusedEntry { Task { await vm.enterEntry(item) } }
+                }.keyboardShortcut(.downArrow, modifiers: .command)
+                    .disabled(!vm.canBrowse || vm.focusedEntry == nil)
 
                 Button("Create Archive…") { vm.showingCreateArchiveSheet = true }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(!vm.canCreate)
 
                 Divider()
 
-                Button("Extract…") { vm.showingExtractSheet = true }
+                Button("Extract…") { Task { await vm.requestExtract() } }
                     .keyboardShortcut("e", modifiers: .command)
-                    .disabled(!(vm.listing?.isVirtual ?? false))
+                    .disabled(!vm.canExtract)
 
                 Button("Convert Selected…") { vm.showingConvertSheet = true }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
-                    .disabled(vm.selectedEntries.filter { !$0.isDirectory }.isEmpty)
+                    .disabled(!vm.canConvert)
 
                 Divider()
 
@@ -78,23 +86,42 @@ struct GARbroMacApp: App {
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
 
+            CommandGroup(after: .pasteboard) {
+                Button("Filter by Name") { vm.focusFilter.toggle() }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                    .disabled(!vm.canBrowse)
+                Button("Select by Mask…") { vm.showingMaskSheet = true }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .disabled(!vm.canBrowse)
+                Button("Copy Names") { vm.copyNames(vm.selectedEntryIDs) }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .disabled(vm.selectedEntries.isEmpty || !vm.canBrowse)
+            }
+
             CommandMenu("Navigate") {
+                Button("Edit Path") { vm.editLocation = true }
+                    .keyboardShortcut("l", modifiers: .command)
+                    .disabled(!vm.canBrowse)
+                Button("Refresh") { Task { await vm.refresh() } }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!vm.canBrowse)
+                Divider()
                 Button("Back") { Task { await vm.goBack() } }
                     .keyboardShortcut("[", modifiers: .command)
-                    .disabled(!vm.canGoBack)
+                    .disabled(!vm.canBrowse || !vm.canGoBack)
 
                 Button("Forward") { Task { await vm.goForward() } }
                     .keyboardShortcut("]", modifiers: .command)
-                    .disabled(!vm.canGoForward)
+                    .disabled(!vm.canBrowse || !vm.canGoForward)
 
-                Button("Enclosing Folder / Parent Archive") { Task { await vm.goUp() } }
+                Button("Enclosing Folder") { Task { await vm.goUp() } }
                     .keyboardShortcut(.upArrow, modifiers: .command)
+                    .disabled(!vm.canBrowse || !vm.canGoUp)
             }
 
             CommandGroup(after: .sidebar) {
-                Button("Toggle Preview Inspector") {
+                Button(vm.showInspector ? localized("Hide Preview") : localized("Show Preview")) {
                     vm.showInspector.toggle()
-                    if vm.showInspector { vm.selectionDidChange() }
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
 
@@ -102,8 +129,9 @@ struct GARbroMacApp: App {
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                     .disabled(vm.previewImage == nil)
 
-                Button("Supported Formats & Settings…") { vm.showingFormatsSheet = true }
+                Button("Formats & Settings…") { vm.showingFormatsSheet = true }
                     .keyboardShortcut(",", modifiers: .command)
+                    .disabled(!vm.canBrowse)
             }
         }
     }

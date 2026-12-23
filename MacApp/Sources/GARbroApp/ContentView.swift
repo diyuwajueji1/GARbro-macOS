@@ -1,6 +1,4 @@
-// GARbro-macOS - Main 3-pane Finder-inspired native macOS workspace
-// Licensed under GPL-2.0-only (see LICENSE in repository root).
-
+// SPDX-License-Identifier: GPL-2.0-only
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,383 +6,410 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @Bindable var vm: AppViewModel
     @ViewState private var isDropTargeted = false
+    @ViewState private var path = ""
+    @FocusState private var focus: Field?
+    @SceneStorage("browserColumns") private var columns: TableColumnCustomization<EntryItem>
+    private enum Field { case path, search, list }
 
     var body: some View {
-        NavigationSplitView {
-            sidebarView
-                .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 290)
-        } detail: {
+        VStack(spacing: 0) {
+            navigationBar
+            Divider()
+            if let error = vm.errorBanner {
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(error).textSelection(.enabled).lineLimit(3).help(error)
+                    Spacer()
+                    Button("Dismiss") { vm.errorBanner = nil }
+                }
+                .controlSize(.small)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                Divider()
+            }
             HSplitView {
-                browserPane
-                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-
+                browser
+                    .frame(minWidth: 346, idealWidth: 450, maxWidth: .infinity, maxHeight: .infinity)
                 if vm.showInspector {
                     PreviewInspectorView(vm: vm)
-                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 680, maxHeight: .infinity)
+                        .frame(minWidth: 340, idealWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            Divider()
+            statusBar
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button { Task { await vm.goBack() } } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .disabled(!vm.canGoBack)
-                .help("Back (⌘[)")
-
-                Button { Task { await vm.goForward() } } label: {
-                    Image(systemName: "chevron.right")
-                }
-                .disabled(!vm.canGoForward)
-                .help("Forward (⌘])")
-
-                Button { Task { await vm.goUp() } } label: {
-                    Image(systemName: "arrow.up")
-                }
-                .disabled(!vm.isEngineReady)
-                .help("Enclosing Folder / Parent Archive (⌘↑)")
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { vm.presentOpenPanel() } label: {
-                    Label("Open", systemImage: "folder.badge.plus")
-                }
-                .help("Open Archive or Folder (⌘O)")
-
-                Button { vm.showingExtractSheet = true } label: {
-                    Label("Extract", systemImage: "tray.and.arrow.down")
-                }
-                .disabled(!(vm.listing?.isVirtual ?? false))
-                .help("Extract Archive or Selected Files (⌘E)")
-
-                Button { vm.showingConvertSheet = true } label: {
-                    Label("Convert", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(vm.selectedEntries.filter { !$0.isDirectory }.isEmpty)
-                .help("Convert Selected Images or Audio")
-
-                Button { vm.showingCreateArchiveSheet = true } label: {
-                    Label("Create", systemImage: "shippingbox")
-                }
-                .disabled(!vm.isEngineReady)
-                .help("Create / Repack Archive")
-
-                Button { vm.showingFormatsSheet = true } label: {
-                    Label("Formats", systemImage: "list.bullet.rectangle")
-                }
-                .help("Supported Formats & Settings")
-
-                Button {
-                    vm.showInspector.toggle()
-                    if vm.showInspector { vm.selectionDidChange() }
-                } label: {
-                    Label("Preview", systemImage: "sidebar.right")
-                }
-                .help("Toggle Preview Inspector")
-            }
-        }
-        .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Filter entries")
-        .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDrop(providers: providers)
-        }
+        .navigationTitle(vm.listing?.breadcrumbs.last?.label ?? "GARbro")
+        .toolbar { actions }
+        .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
-                    .background(Color.accentColor.opacity(0.08))
-                    .padding(8)
-                    .allowsHitTesting(false)
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false)
             }
         }
         .sheet(item: $vm.activeParameterPrompt) { prompt in
-            ParameterPromptSheet(prompt: prompt) { accepted, vals in
-                vm.respondToParameterPrompt(accepted: accepted, values: vals)
-            }
+            ParameterPromptSheet(prompt: prompt) { accepted, values in
+                vm.respondToParameterPrompt(accepted: accepted, values: values)
+            }.interactiveDismissDisabled()
         }
-        .sheet(isPresented: $vm.showingExtractSheet) {
-            ExtractSheet(vm: vm)
+        .sheet(isPresented: $vm.showingExtractSheet) { ExtractSheet(vm: vm) }
+        .sheet(isPresented: $vm.showingConvertSheet) { ConvertMediaSheet(vm: vm) }
+        .sheet(isPresented: $vm.showingCreateArchiveSheet, onDismiss: {
+            Task { await vm.refreshCreatedArchive() }
+        }) { CreateArchiveSheet(vm: vm) }
+        .sheet(isPresented: $vm.showingFormatsSheet) { FormatCatalogSheet(vm: vm) }
+        .sheet(isPresented: $vm.showingMaskSheet) { MaskSheet(vm: vm) }
+        .onChange(of: vm.listing?.sessionId) { _, _ in
+            vm.editLocation = false
+            focus = .list
         }
-        .sheet(isPresented: $vm.showingConvertSheet) {
-            ConvertMediaSheet(vm: vm)
+        .onChange(of: vm.canBrowse) { _, ready in
+            if ready { vm.openPendingItem() }
         }
-        .sheet(isPresented: $vm.showingCreateArchiveSheet) {
-            CreateArchiveSheet(vm: vm)
+        .onChange(of: vm.selectedEntryIDs) { _, _ in vm.selectionDidChange() }
+        .onChange(of: vm.showInspector) { _, _ in vm.selectionDidChange() }
+        .onChange(of: vm.focusFilter) { _, _ in focus = .search }
+        .onChange(of: vm.editLocation) { _, editing in
+            if editing {
+                path = vm.listing?.currentPath ?? ""
+            } else if focus == .path { focus = .list }
         }
-        .sheet(isPresented: $vm.showingFormatsSheet) {
-            FormatCatalogSheet(vm: vm)
+        .onChange(of: focus) { previous, target in
+            if previous == .path && target != .path { vm.editLocation = false }
         }
     }
 
-    // MARK: - Sidebar
-
-    private var sidebarView: some View {
-        List {
-            Section("Locations") {
-                sidebarLocation("Home", symbol: "house", path: FileManager.default.homeDirectoryForCurrentUser.path)
-                sidebarLocation("Desktop", symbol: "menubar.dock.rectangle", path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop").path)
-                sidebarLocation("Downloads", symbol: "arrow.down.circle", path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").path)
-                sidebarLocation("Documents", symbol: "doc", path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents").path)
-            }
-
-            if !vm.recentPaths.isEmpty {
-                Section("Recent") {
-                    ForEach(vm.recentPaths, id: \.self) { path in
-                        let url = URL(fileURLWithPath: path)
-                        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                        Button {
-                            Task { await vm.openPath(path) }
-                        } label: {
-                            Label(url.lastPathComponent, systemImage: isDir ? "folder" : "archivebox")
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .buttonStyle(.plain)
-                        .help(path)
-                    }
-                }
-            }
-
-            if let listing = vm.listing, listing.isVirtual {
-                Section("Current Archive") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Image(systemName: "archivebox.fill").foregroundStyle(.tint)
-                            Text(listing.archiveTag ?? "Archive").font(.headline)
-                        }
-                        if let desc = listing.archiveDescription, !desc.isEmpty {
-                            Text(desc).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text("\(listing.entries.count) items in view")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-
-            Section("Engine") {
-                if let s = vm.engineStatus {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(s.totalFormats) formats loaded")
-                            .font(.caption.weight(.medium))
-                        Text("Arc \(s.archiveFormats) · Img \(s.imageFormats) · Aud \(s.audioFormats)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(s.schemeLoaded ? "Formats.dat v\(s.schemeVersion)" : "Scheme DB not loaded")
-                            .font(.caption2)
-                            .foregroundStyle(s.schemeLoaded ? .green : .orange)
-                    }
-                    .padding(.vertical, 2)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-            }
+    @ToolbarContentBuilder
+    private var actions: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { vm.presentOpenPanel() } label: {
+                Label("Open", systemImage: "folder").labelStyle(.titleAndIcon)
+            }.disabled(!vm.canBrowse).help("Open Archive or Folder… (⌘O)")
+            Button { vm.showingCreateArchiveSheet = true } label: {
+                Label("Create", systemImage: "shippingbox").labelStyle(.titleAndIcon)
+            }.disabled(!vm.canCreate).keyboardShortcut(KeyEquivalent("\u{F706}"), modifiers: [])
+                .help("Create Archive… (F3)")
+            Button { Task { await vm.requestExtract() } } label: {
+                Label("Extract", systemImage: "tray.and.arrow.down").labelStyle(.titleAndIcon)
+            }.disabled(!vm.canExtract).keyboardShortcut(KeyEquivalent("\u{F707}"), modifiers: [])
+                .help("Extract… (F4)")
+            Button { vm.showingConvertSheet = true } label: {
+                Label("Convert", systemImage: "arrow.triangle.2.circlepath").labelStyle(.titleAndIcon)
+            }.disabled(!vm.canConvert).keyboardShortcut(KeyEquivalent("\u{F709}"), modifiers: [])
+                .help("Convert Selected… (F6)")
         }
-        .listStyle(.sidebar)
+        ToolbarItem {
+            Toggle(isOn: $vm.showInspector) { Label("Preview", systemImage: "sidebar.right") }
+                .help("Show or Hide Preview (⌥⌘P)")
+        }
+        ToolbarItem {
+            Button { vm.showingFormatsSheet = true } label: {
+                Label("Formats & Settings", systemImage: "gearshape")
+            }.disabled(!vm.canBrowse).help("Formats & Settings… (⌘,)")
+        }
     }
 
-    private func sidebarLocation(_ title: String, symbol: String, path: String) -> some View {
-        Button {
-            Task { await vm.openPath(path, recordRecent: false) }
-        } label: {
-            Label(title, systemImage: symbol)
+    private var navigationBar: some View {
+        HStack(spacing: 10) {
+            Group {
+                Button { Task { await vm.goBack() } } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }.disabled(!vm.canGoBack).help("Back (⌘[)")
+                Button { Task { await vm.goForward() } } label: {
+                    Label("Forward", systemImage: "chevron.right")
+                }.disabled(!vm.canGoForward).help("Forward (⌘])")
+                Button { Task { await vm.goUp() } } label: {
+                    Label("Up", systemImage: "arrow.up")
+                }.disabled(!vm.canGoUp).help("Enclosing Folder (⌘↑)")
+            }
+            .buttonStyle(.borderless).labelStyle(.iconOnly)
+            Menu {
+                let home = FileManager.default.homeDirectoryForCurrentUser
+                ForEach(["Home", "Desktop", "Downloads", "Documents"], id: \.self) { name in
+                    Button(localized(name)) {
+                        let url = name == "Home" ? home : home.appendingPathComponent(name)
+                        Task { await vm.openPath(url.path, recordRecent: false) }
+                    }
+                }
+                if !vm.recentPaths.isEmpty {
+                    Divider()
+                    RecentItems(vm: vm)
+                }
+            } label: {
+                Label("Locations", systemImage: "folder").labelStyle(.iconOnly)
+            }
+            .fixedSize().help("Locations and Recent Items")
+            if vm.editLocation {
+                TextField("Path", text: $path)
+                    .focused($focus, equals: .path)
+                    .task {
+                        // Transfer focus after SwiftUI installs the field in the key window.
+                        await Task.yield()
+                        guard !Task.isCancelled, vm.editLocation else { return }
+                        focus = .path
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        let target = path
+                        vm.editLocation = false
+                        Task { await vm.submitLocation(target) }
+                    }
+                    .onExitCommand { vm.editLocation = false }
+            } else {
+                pathBar
+            }
+            Button { Task { await vm.refresh() } } label: {
+                Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless).help("Refresh (F5)")
+            .keyboardShortcut(KeyEquivalent("\u{F708}"), modifiers: [])
+            Divider().frame(height: 16)
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Filter by name", text: $vm.searchText)
+                    .textFieldStyle(.plain).focused($focus, equals: .search)
+                    .onExitCommand { vm.searchText = ""; focus = .list }
+                    .onSubmit { focus = .list }
+                if !vm.searchText.isEmpty {
+                    Button { vm.searchText = "" } label: {
+                        Label("Clear Search", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                    }.buttonStyle(.borderless)
+                }
+            }
+            .padding(.horizontal, 7).frame(width: 166, height: 24)
+            .background(.background, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(
+                focus == .search ? Color.accentColor : Color(nsColor: .separatorColor)))
+            Picker("File Type", selection: $vm.typeFilter) {
+                ForEach(EntryTypeFilter.allCases) { type in
+                    Text(localized(type.rawValue)).tag(type)
+                }
+            }.labelsHidden().frame(width: 104)
         }
-        .buttonStyle(.plain)
+
+        .padding(.vertical, 7).padding(.horizontal, 12)
+        .background(.bar)
+        .disabled(!vm.canBrowse)
     }
 
-    // MARK: - Main Browser Pane
-
-    private var browserPane: some View {
-        VStack(spacing: 0) {
-            // Breadcrumb + Type Filter Bar
-            HStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        if let crumbs = vm.listing?.breadcrumbs {
-                            ForEach(Array(crumbs.enumerated()), id: \.element.id) { idx, crumb in
-                                if idx > 0 {
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                }
-                                Button {
-                                    Task { await vm.jumpToBreadcrumb(crumb) }
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: crumb.isVirtual ? "archivebox.fill" : "folder.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(crumb.isVirtual ? Color.accentColor : Color.secondary)
-                                        Text(crumb.label)
-                                            .font(.caption.weight(idx == crumbs.count - 1 ? .semibold : .regular))
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(crumb.isVirtual ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
-                                }
-                                .buttonStyle(.plain)
+    private var pathBar: some View {
+        HStack(spacing: 5) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    if let listing = vm.listing {
+                        ForEach(listing.breadcrumbs) { crumb in
+                            let archive = crumb.isVirtual && crumb.depth < listing.location.count
+                            if crumb.depth > 0 {
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                             }
+                            Button {
+                                if crumb == listing.breadcrumbs.last { vm.editLocation = true }
+                                else { Task { await vm.jumpToBreadcrumb(crumb) } }
+                            } label: {
+                                Label(crumb.label, systemImage: archive ? "archivebox" : "folder")
+                                    .fontWeight(crumb == listing.breadcrumbs.last ? .medium : .regular)
+                            }
+                            .buttonStyle(.plain).help(crumb.path)
                         }
                     }
-                }
-
-                Spacer(minLength: 8)
-
-                Picker("Filter", selection: $vm.typeFilter) {
-                    ForEach(EntryTypeFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 280)
+                }.fixedSize()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.bar)
+            .defaultScrollAnchor(.trailing)
+            .environment(\.layoutDirection, .leftToRight)
+            Button { vm.editLocation = true } label: {
+                Label("Edit Path", systemImage: "pencil").labelStyle(.iconOnly)
+            }.buttonStyle(.borderless).help("Edit Path (⌘L)")
+        }
+        .padding(.horizontal, 7).frame(height: 24)
+        .background(.background, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor)))
+        .help(vm.listing?.currentPath ?? "")
+    }
 
-            if let err = vm.errorBanner {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
-                    Text(err).font(.caption).lineLimit(2)
-                    Spacer()
-                    Button { vm.errorBanner = nil } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.red.opacity(0.12))
-            }
-
-            Divider()
-
-            // Sortable Multi-Column macOS Table
-            Table(vm.filteredEntries, selection: $vm.selectedEntryIDs, sortOrder: $vm.sortOrder) {
-                TableColumn("Name", value: \.displayName) { entry in
+    private var browser: some View {
+        ScrollViewReader { proxy in
+            Table(vm.tableRows, selection: $vm.selectedEntryIDs, sortOrder: $vm.sortOrder,
+                  columnCustomization: $columns) {
+                TableColumn("Name", value: \.displayName) { item in
                     HStack(spacing: 6) {
-                        Image(systemName: entry.sfSymbol)
-                            .foregroundStyle(iconColor(for: entry))
-                            .frame(width: 16)
-                        Text(entry.displayName)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        Image(systemName: item.sfSymbol)
+                            .foregroundStyle(item.isDirectory ? Color.accentColor : Color.secondary)
+                            .frame(width: 16).accessibilityHidden(true)
+                        Text(item.displayName).lineLimit(1).truncationMode(.middle)
                     }
-                }
-                .width(min: 140, ideal: 210)
-
-                TableColumn("Type", value: \.typeDisplay) { entry in
-                    Text(entry.typeDisplay)
-                        .foregroundStyle(.secondary)
-                }
-                .width(min: 70, ideal: 95, max: 120)
-
-                TableColumn("Size", value: \.size) { entry in
-                    Text(entry.formattedSize)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .width(min: 68, ideal: 78, max: 100)
-
-                TableColumn("Offset", value: \.offset) { entry in
-                    Text(entry.formattedOffset)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.tertiary)
-                }
-                .width(min: 72, ideal: 86, max: 105)
+                    .help(item.isParent ? localized("Enclosing Folder") : item.name)
+                }.width(min: 115, ideal: 235).customizationID("name")
+                TableColumn("Type", value: \.typeDisplay) { item in
+                    Text(item.typeDisplay).lineLimit(1).help(item.typeDisplay)
+                }.width(min: 72, ideal: 104, max: 160).customizationID("type")
+                TableColumn("Size", value: \.size) { item in
+                    Text(item.isDirectory ? "" : item.formattedSize)
+                        .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+                }.width(min: 76, ideal: 90, max: 130).customizationID("size")
+                TableColumn("Offset", value: \.offset) { item in
+                    Text(item.formattedOffset).font(.callout.monospaced())
+                }.width(100).defaultVisibility(.hidden).customizationID("offset")
             }
-            .contextMenu(forSelectionType: EntryItem.ID.self) { ids in
-                if let firstID = ids.first,
-                   let entry = vm.listing?.entries.first(where: { $0.id == firstID }) {
-                    Button("Open / Enter") {
-                        Task { await vm.enterEntry(entry) }
-                    }
-                }
-                if vm.listing?.isVirtual == true {
-                    Button("Extract Selected…") {
-                        vm.selectedEntryIDs = ids
-                        vm.showingExtractSheet = true
-                    }
-                }
-                if !ids.isEmpty {
-                    Button("Convert Selected…") {
-                        vm.selectedEntryIDs = ids
-                        vm.showingConvertSheet = true
-                    }
-                }
-                Divider()
-                Button("Reveal in Finder") {
-                    vm.revealCurrentInFinder()
-                }
+            .alternatingRowBackgrounds(.enabled)
+            .focused($focus, equals: .list)
+            .contextMenu(forSelectionType: String.self) { ids in
+                contextActions(ids)
             } primaryAction: { ids in
-                if let firstID = ids.first,
-                   let entry = vm.listing?.entries.first(where: { $0.id == firstID }) {
+                if ids.count == 1, let entry = vm.tableRows.first(where: { ids.contains($0.id) }) {
                     Task { await vm.enterEntry(entry) }
                 }
             }
-            .onChange(of: vm.selectedEntryIDs) { _, _ in
-                vm.selectionDidChange()
+            .onKeyPress(.space) {
+                let index = vm.tableRows.firstIndex { vm.selectedEntryIDs.contains($0.id) } ?? -1
+                if let next = vm.tableRows.dropFirst(index + 1).first(where: { !$0.isParent }) {
+                    vm.selectedEntryIDs = [next.id]
+                    proxy.scrollTo(next.id)
+                }
+                return .handled
             }
-
-            Divider()
-
-            // Status / Progress Footer
-            HStack(spacing: 10) {
-                if let prog = vm.activeProgress {
-                    ProgressView(value: prog.fraction)
-                        .frame(width: 140)
-                    Text(prog.message)
-                        .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("Cancel") { vm.cancelActiveOperation() }
-                        .controlSize(.small)
-                } else {
-                    Text(vm.statusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(vm.filteredEntries.count) shown · \(vm.selectedEntryIDs.count) selected")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+            .onDeleteCommand {
+                if vm.canGoBack { Task { await vm.goBack() } }
+            }
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { key in
+                guard key.modifiers == .option else { return .ignored }
+                if key.key == .leftArrow { Task { await vm.goBack() } }
+                else { Task { await vm.goForward() } }
+                return .handled
+            }
+            .onKeyPress("+") { vm.showingMaskSheet = true; return .handled }
+            .onChange(of: vm.selectedEntryIDs) { _, ids in
+                if ids.count == 1, let id = ids.first { proxy.scrollTo(id) }
+            }
+            .disabled(!vm.canBrowse)
+            .overlay {
+                if vm.navigating || (vm.listing == nil && vm.errorBanner == nil) {
+                    ProgressView().controlSize(.small)
+                } else if vm.filteredEntries.isEmpty && vm.isFiltering {
+                    VStack(spacing: 10) {
+                        Text("No matching files").font(.headline)
+                        Button("Clear Filters") { vm.resetFilters() }
+                    }
+                } else if vm.filteredEntries.isEmpty, vm.listing != nil {
+                    Text("This folder is empty.").foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.bar)
         }
     }
 
-    private func iconColor(for entry: EntryItem) -> Color {
-        if entry.isDirectory { return .accentColor }
-        switch entry.type.lowercased() {
-        case "image": return .purple
-        case "audio": return .pink
-        case "script": return .orange
-        case "archive": return .blue
-        default: return .secondary
+    @ViewBuilder private func contextActions(_ ids: Set<String>) -> some View {
+        let items = vm.filteredEntries.filter { ids.contains($0.id) }
+        if ids.count == 1, let entry = vm.tableRows.first(where: { ids.contains($0.id) }) {
+            Button("Open") { Task { await vm.enterEntry(entry) } }
         }
+        if vm.listing?.isVirtual == false {
+            Button("Create Archive…") {
+                vm.selectedEntryIDs = ids
+                vm.showingCreateArchiveSheet = true
+            }.disabled(!vm.canCreate)
+        }
+        if vm.listing?.isVirtual == true || (items.count == 1 && items[0].canOpenAsArchive) {
+            Button("Extract…") {
+                vm.selectedEntryIDs = ids
+                Task { await vm.requestExtract() }
+            }.disabled(ids == [EntryItem.parent.id] || (ids.isEmpty && vm.isFiltering && vm.visibleFileIDs.isEmpty))
+        }
+        if items.contains(where: { !$0.isDirectory }) {
+            Button("Convert Selected…") {
+                vm.selectedEntryIDs = ids
+                vm.showingConvertSheet = true
+            }
+        }
+        Divider()
+        Button("Select by Mask…") { vm.showingMaskSheet = true }
+        if !items.isEmpty { Button("Copy Names") { vm.copyNames(ids) } }
+        Button("Reveal in Finder") {
+            vm.selectedEntryIDs = ids
+            vm.revealCurrentInFinder()
+        }
+        Button("Refresh") { Task { await vm.refresh() } }
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 12) {
+            if let listing = vm.listing {
+                if let tag = listing.archiveTag {
+                    Label(tag, systemImage: "archivebox").help(listing.archiveDescription ?? tag)
+                    Divider().frame(height: 12)
+                }
+                if vm.isFiltering {
+                    Text("\(vm.filteredEntries.count) of \(listing.entries.count) shown")
+                    Button("Clear Filters") { vm.resetFilters() }.buttonStyle(.link)
+                } else {
+                    if listing.entries.count == 1 { Text("1 item") }
+                    else { Text("\(listing.entries.count) items") }
+                }
+                if !vm.selectedEntries.isEmpty {
+                    Divider().frame(height: 12)
+                    Text("\(vm.selectedEntries.count) selected")
+                    let files = vm.selectedEntries.filter { !$0.isDirectory }
+                    if !files.isEmpty && files.count == vm.selectedEntries.count {
+                        Text(ByteCountFormatter.string(fromByteCount: files.reduce(0) { $0 + Int64($1.size) }, countStyle: .file))
+                    }
+                }
+            }
+            Spacer()
+            if vm.engineStatus?.schemeLoaded == false {
+                Label("Formats.dat unavailable", systemImage: "exclamationmark.triangle")
+            }
+            Text(vm.statusMessage).lineLimit(1).truncationMode(.middle).help(vm.statusMessage)
+        }
+        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        .padding(.horizontal, 12).frame(height: 27).background(.bar)
     }
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-            return false
-        }
+        guard vm.canBrowse, let provider = providers.first else { return false }
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            var droppedURL: URL?
-            if let data = item as? Data {
-                droppedURL = URL(dataRepresentation: data, relativeTo: nil)
-            } else if let url = item as? URL {
-                droppedURL = url
-            }
-            if let url = droppedURL {
-                Task { @MainActor in
-                    await vm.openPath(url.path)
-                }
+            let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+            if let url, url.isFileURL {
+                Task { @MainActor in vm.handleExternalOpen(url: url) }
             }
         }
         return true
+    }
+}
+
+struct RecentItems: View {
+    let vm: AppViewModel
+
+    var body: some View {
+        ForEach(vm.recentPaths, id: \.self) { path in
+            Button((path as NSString).abbreviatingWithTildeInPath) {
+                Task { await vm.openPath(path) }
+            }
+        }
+        Divider()
+        Button("Clear Menu") { vm.clearRecent() }
+    }
+}
+
+struct MaskSheet: View {
+    @Bindable var vm: AppViewModel
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var mask = "*.*"
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        let matches = vm.matches(mask: mask)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Select by Mask").font(.headline)
+            TextField("File name pattern", text: $mask).focused($editing)
+            Text("Use * for any characters and ? for one character. For example, *.png")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                if matches.count == 1 { Text("1 match") }
+                else { Text("\(matches.count) matches").monospacedDigit() }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add to Selection") {
+                    vm.selectedEntryIDs.remove(EntryItem.parent.id)
+                    vm.selectedEntryIDs.formUnion(matches.map(\.id))
+                    dismiss()
+                }.keyboardShortcut(.defaultAction).disabled(matches.isEmpty)
+            }
+        }.padding(20).frame(width: 420).onAppear { editing = true }
     }
 }

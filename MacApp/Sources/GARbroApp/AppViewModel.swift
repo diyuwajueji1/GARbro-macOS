@@ -15,21 +15,55 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     // Engine & status
     var engineStatus: EngineStatus?
     var isEngineReady = false
-    var statusMessage = "Starting GARbro engine…"
+    var statusMessage = localized("Starting GARbro…")
     var errorBanner: String?
 
     // Browser state
     var listing: DirectoryListing?
     var selectedEntryIDs: Set<String> = []
-    var searchText = ""
-    var typeFilter: EntryTypeFilter = .all
+    var searchText = "" { didSet { if oldValue != searchText { rebuildRows() } } }
+    var typeFilter: EntryTypeFilter = .all { didSet { if oldValue != typeFilter { rebuildRows() } } }
     var sortOrder: [KeyPathComparator<EntryItem>] = [
         KeyPathComparator(\.displayName, order: .forward)
-    ]
+    ] { didSet { if oldValue != sortOrder { rebuildRows() } } }
+    private(set) var filteredEntries: [EntryItem] = []
+    private(set) var tableRows: [EntryItem] = []
+    private(set) var visibleFileIDs: [String] = []
     var recentPaths: [String] = []
     private var backHistory: [[String]] = []
     private var forwardHistory: [[String]] = []
-    private var navigating = false
+    private(set) var navigating = false
+    var showingMaskSheet = false
+    var editLocation = false
+    var focusFilter = false
+    private var createdArchive: URL?
+    var hasSheet: Bool {
+        showingMaskSheet || showingExtractSheet || showingConvertSheet ||
+        showingCreateArchiveSheet || showingFormatsSheet || activeParameterPrompt != nil
+    }
+    var canBrowse: Bool { isEngineReady && !navigating && activeOpId == nil && !hasSheet }
+    var canGoUp: Bool { listing.map { $0.isVirtual || $0.currentPath != "/" } ?? false }
+    var isFiltering: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || typeFilter != .all
+    }
+    var canExtract: Bool {
+        guard canBrowse, selectedEntryIDs != [EntryItem.parent.id] else { return false }
+        if listing?.isVirtual != true {
+            return primarySelectedEntry?.canOpenAsArchive == true
+        }
+        return !selectedEntries.isEmpty || !(isFiltering ? visibleFileIDs.isEmpty : filteredEntries.isEmpty)
+    }
+
+    var defaultScope: ExtractionScope {
+        if !selectedEntries.isEmpty { return .selected }
+        return isFiltering ? .filtered : .directory
+    }
+    var canConvert: Bool { canBrowse && selectedEntries.contains { !$0.isDirectory } }
+    var canCreate: Bool { canBrowse && !writableArchiveFormats.isEmpty }
+    var suggestedConversion: String {
+        let files = selectedEntries.filter { !$0.isDirectory }
+        return !files.isEmpty && files.allSatisfy { $0.type == "audio" } ? "WAV" : "PNG"
+    }
     private enum HistoryChange { case visit, back, forward, none }
 
     // Preview state
@@ -86,7 +120,14 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         }
         client.onParameterRequest = { [weak self] prompt in
             Task { @MainActor in
-                self?.activeParameterPrompt = prompt
+                guard let self else { return }
+                if self.hasSheet {
+                    // A preview may ask for parameters after an operation sheet has opened.
+                    // Never leave the engine waiting for a second, invisible modal.
+                    self.client.sendParameterResponse(requestId: prompt.id, accepted: false, values: [:])
+                } else {
+                    self.activeParameterPrompt = prompt
+                }
             }
         }
         client.onEngineExit = { [weak self] code, stderr in
@@ -94,6 +135,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
                 guard let self else { return }
                 if self.isEngineReady {
                     self.isEngineReady = false
+                    self.activeParameterPrompt = nil
                     self.errorBanner = "GARbro engine stopped unexpectedly (exit \(code)). \(stderr.prefix(200))"
                 }
             }
@@ -119,7 +161,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
             }
         } catch {
             errorBanner = error.localizedDescription
-            statusMessage = "Engine failed to start"
+            statusMessage = localized("Engine failed to start")
         }
     }
 
@@ -131,54 +173,147 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     var canGoBack: Bool { !backHistory.isEmpty }
     var canGoForward: Bool { !forwardHistory.isEmpty }
 
-    var filteredEntries: [EntryItem] {
-        guard let listing else { return [] }
+    private func rebuildRows() {
+        let entries = listing?.entries ?? []
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        let filtered = listing.entries.filter { entry in
-            if !q.isEmpty && !entry.displayName.lowercased().contains(q) && !entry.name.lowercased().contains(q) {
+        let filtered = entries.filter { entry in
+            if !q.isEmpty && !entry.displayName.lowercased().contains(q) {
                 return false
             }
-            if entry.isDirectory { return true }
+            if entry.isDirectory { return typeFilter == .all }
             switch typeFilter {
             case .all: return true
             case .image: return entry.type == "image"
             case .audio: return entry.type == "audio"
             case .script: return entry.type == "script"
-            case .archive: return entry.type == "archive" || entry.sfSymbol == "archivebox"
+            case .archive: return entry.isArchive
             }
         }
 
         // Always keep directories grouped ahead of files while respecting column sort
         let dirs = filtered.filter(\.isDirectory).sorted(using: sortOrder)
         let files = filtered.filter { !$0.isDirectory }.sorted(using: sortOrder)
-        return dirs + files
+        filteredEntries = dirs + files
+        visibleFileIDs = files.map(\.id)
+        tableRows = canGoUp && !isFiltering ? [.parent] + filteredEntries : filteredEntries
+        if !selectedEntryIDs.isEmpty {
+            selectedEntryIDs.formIntersection(tableRows.map(\.id))
+        }
     }
 
     var selectedEntries: [EntryItem] {
-        guard let listing else { return [] }
-        return listing.entries.filter { selectedEntryIDs.contains($0.id) }
+        guard !selectedEntryIDs.isEmpty else { return [] }
+        return filteredEntries.filter { selectedEntryIDs.contains($0.id) }
     }
 
     var primarySelectedEntry: EntryItem? {
         guard selectedEntryIDs.count == 1, let firstID = selectedEntryIDs.first else { return nil }
-        return listing?.entries.first { $0.id == firstID }
+        return filteredEntries.first { $0.id == firstID }
+    }
+
+    var focusedEntry: EntryItem? {
+        selectedEntryIDs == [EntryItem.parent.id] ? .parent : primarySelectedEntry
+    }
+
+    func resetFilters() {
+        searchText = ""
+        typeFilter = .all
+    }
+
+    func matches(mask: String) -> [EntryItem] {
+        guard !mask.isEmpty else { return [] }
+        let pattern = NSPredicate(format: "SELF LIKE[c] %@", mask)
+        let stem = mask.hasSuffix(".*") ? NSPredicate(format: "SELF LIKE[c] %@", String(mask.dropLast(2))) : nil
+        return filteredEntries.filter {
+            pattern.evaluate(with: $0.displayName) || stem?.evaluate(with: $0.displayName) == true
+        }
+    }
+
+    func copyNames(_ ids: Set<String>) {
+        let names = filteredEntries.filter { ids.contains($0.id) }.map(\.displayName)
+        guard !names.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
+    }
+
+    func requestExtract() async {
+        guard canExtract else { return }
+        if listing?.isVirtual != true, let entry = primarySelectedEntry {
+            guard await navigate("enter", ["name": entry.name]), listing?.isVirtual == true else { return }
+            addRecent(entry.name)
+        }
+        showingExtractSheet = true
+    }
+
+    func refresh() async {
+        guard let location = listing?.location, canBrowse else { return }
+        let ids = selectedEntryIDs
+        let query = searchText
+        let kind = typeFilter
+        if await navigate("restore", ["location": location], history: .none) {
+            searchText = query
+            typeFilter = kind
+            selectedEntryIDs = ids.intersection(tableRows.map(\.id))
+            selectionDidChange()
+        }
+    }
+
+    func refreshCreatedArchive() async {
+        guard let url = createdArchive else { return }
+        createdArchive = nil
+        guard let listing, !listing.isVirtual,
+              url.deletingLastPathComponent().resolvingSymlinksInPath().path ==
+              URL(fileURLWithPath: listing.currentPath).resolvingSymlinksInPath().path else { return }
+        let message = statusMessage
+        if await navigate("list", history: .none) {
+            selectedEntryIDs = Set(filteredEntries.filter { $0.displayName == url.lastPathComponent }.map(\.id))
+            statusMessage = message
+        }
+    }
+
+    func submitLocation(_ input: String) async {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value != listing?.currentPath else { return }
+        let path = (value as NSString).expandingTildeInPath
+        if path.hasPrefix("/") {
+            await openPath(path)
+        } else if value == ".." {
+            await goUp()
+        } else if let entry = listing?.entries.first(where: { $0.displayName == value }) {
+            await enterEntry(entry)
+        } else if let listing, !listing.isVirtual {
+            await openPath(URL(fileURLWithPath: listing.currentPath).appendingPathComponent(path).standardizedFileURL.path)
+        } else {
+            errorBanner = localized("Enter an absolute path or a name in this folder.")
+        }
+    }
+
+    func clearRecent() {
+        recentPaths.removeAll()
+        UserDefaults.standard.removeObject(forKey: Self.recentKey)
     }
 
     // MARK: - Navigation
 
     func handleExternalOpen(url: URL) {
-        if !isEngineReady {
+        if !canBrowse {
             pendingOpenURL = url
             return
         }
         Task { await openPath(url.path) }
     }
 
+    func openPendingItem() {
+        guard canBrowse, let url = pendingOpenURL else { return }
+        pendingOpenURL = nil
+        handleExternalOpen(url: url)
+    }
+
     @discardableResult
     private func navigate(_ method: String, _ params: [String: Any] = [:],
                           history: HistoryChange = .visit) async -> Bool {
-        guard isEngineReady, !navigating, activeOpId == nil else { return false }
+        guard canBrowse else { return false }
         navigating = true
         defer { navigating = false }
         let old = listing?.location
@@ -206,11 +341,12 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
             // The engine can leave a failed open in the new file's physical folder.
             // Invalidate the old selection before awaiting the authoritative listing.
             listing = nil
+            rebuildRows()
             selectedEntryIDs.removeAll()
             if let actual: DirectoryListing = try? await client.call(method: "list") {
                 applyListing(actual)
             }
-            if case EngineError.canceled = error { statusMessage = "Canceled" }
+            if case EngineError.canceled = error { statusMessage = localized("Canceled") }
             else { errorBanner = error.localizedDescription }
             return false
         }
@@ -223,18 +359,38 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     }
 
     func enterEntry(_ entry: EntryItem) async {
-        guard !navigating, activeOpId == nil else { return }
+        guard canBrowse else { return }
+        if entry.isParent { await goUp(); return }
+        if ["audio", "image", "script"].contains(entry.type) {
+            selectedEntryIDs = [entry.id]
+            showInspector = true
+            if currentPreview == nil && !isPreviewLoading { selectionDidChange() }
+            return
+        }
         let old = listing?.location
         if await navigate("enter", ["name": entry.name]) {
             if old?.count == 1 { addRecent(entry.name) }
-        } else if !entry.isDirectory, listing?.location == old, errorBanner != nil {
+        } else if !entry.isDirectory, !entry.isArchive, listing?.location == old, errorBanner != nil {
             errorBanner = nil
             selectedEntryIDs = [entry.id]
-            await loadPreview(for: entry)
+            showInspector = true
+            selectionDidChange()
         }
     }
 
-    func goUp() async { await navigate("go_up") }
+    func goUp() async {
+        let previous = listing?.location
+        if await navigate("go_up"), let previous, let current = listing?.location {
+            // The same folder may be reported as /tmp or /private/tmp by the two runtimes.
+            // Resolve the child within this listing instead of rewriting the engine's ID.
+            guard let child = previous.count > current.count ? previous.dropLast().last : previous.last else { return }
+            let name = (child.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+            if let item = filteredEntries.first(where: { $0.id == child })
+                ?? filteredEntries.first(where: { $0.displayName == name }) {
+                selectedEntryIDs = [item.id]
+            }
+        }
+    }
 
     func goBack() async {
         guard let previous = backHistory.last else { return }
@@ -273,12 +429,9 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         selectedEntryIDs.removeAll()
         currentPreview = nil
         previewImage = nil
-        searchText = ""
-        if result.isVirtual, let tag = result.archiveTag {
-            statusMessage = "[\(tag)] \(result.entries.count) items — \(result.archiveDescription ?? "")"
-        } else {
-            statusMessage = "\(result.entries.count) items"
-        }
+        resetFilters()
+        rebuildRows()
+        statusMessage = ""
     }
 
     private func addRecent(_ path: String) {
@@ -295,8 +448,8 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.title = "Open Game Archive or Folder"
-        panel.prompt = "Open"
+        panel.title = localized("Open Game Archive or Folder")
+        panel.prompt = localized("Open")
         if panel.runModal() == .OK, let url = panel.url {
             Task { await openPath(url.path) }
         }
@@ -305,35 +458,24 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     // MARK: - Preview (Cancelable, Zero Base64)
 
     func selectionDidChange() {
-        guard showInspector else { return }
-        guard let entry = primarySelectedEntry else {
+        guard showInspector, let entry = primarySelectedEntry, !entry.isDirectory else {
             clearPreview()
             return
         }
+        clearPreview()
+        showHexView = false
         Task { await loadPreview(for: entry) }
     }
 
     func reloadPreviewEncoding() {
         guard let entry = primarySelectedEntry else { return }
-        Task { await loadPreview(for: entry) }
+        Task { await loadPreview(for: entry, preserveMode: true) }
     }
 
-    func loadPreview(for entry: EntryItem) async {
+    func loadPreview(for entry: EntryItem, preserveMode: Bool = false) async {
         guard isEngineReady else { return }
-        guard !navigating, primarySelectedEntry?.id == entry.id else { return }
+        guard showInspector, !navigating, !entry.isDirectory, primarySelectedEntry?.id == entry.id else { return }
         clearPreview()
-
-        if entry.isDirectory {
-            currentPreview = PreviewResult(
-                kind: "directory", name: entry.name, formatTag: nil, formatDescription: "Folder",
-                size: 0, filePath: nil, width: nil, height: nil, bpp: nil, offsetX: nil, offsetY: nil,
-                pixelFormat: nil, sourceFormat: nil, sampleRate: nil, channels: nil, bitsPerSample: nil,
-                bitrate: nil, durationSeconds: nil, encoding: nil, textContent: nil, hexDump: nil,
-                truncated: nil, error: nil
-            )
-            previewImage = nil
-            return
-        }
 
         let opId = "preview-" + UUID().uuidString
         activePreviewOpId = opId
@@ -346,6 +488,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
                 requestId: opId
             )
             guard activePreviewOpId == opId else { return }
+            if !preserveMode { showHexView = result.kind == "binary" }
             currentPreview = result
             isPreviewLoading = false
 
@@ -442,7 +585,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([img])
-        statusMessage = "Copied image to clipboard"
+        statusMessage = localized("Copied image to clipboard")
     }
 
     func savePreviewAs() {
@@ -453,12 +596,12 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(baseName).\(ext)"
-        panel.title = "Save Preview As"
+        panel.title = localized("Save Preview As")
         if panel.runModal() == .OK, let dest = panel.url {
             do {
                 let data = try Data(contentsOf: URL(fileURLWithPath: srcPath), options: .mappedIfSafe)
                 try data.write(to: dest, options: .atomic)
-                statusMessage = "Saved \(dest.lastPathComponent)"
+                statusMessage = String(format: localized("Saved %@"), dest.lastPathComponent)
             } catch {
                 errorBanner = error.localizedDescription
             }
@@ -481,7 +624,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
     func runExtract(
         outputDirectory: String,
-        onlySelected: Bool,
+        scope: ExtractionScope,
         convertImage: String,
         convertAudio: String,
         preserveStructure: Bool,
@@ -489,7 +632,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         conversionOnly: Bool = false
     ) async -> ExtractSummary? {
         guard let listing, listing.isVirtual, !navigating, activeOpId == nil else {
-            errorBanner = "Open an archive before extracting."
+            errorBanner = localized("Open an archive before extracting.")
             return nil
         }
         errorBanner = nil
@@ -508,8 +651,13 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
             "preserveStructure": preserveStructure,
             "overwrite": overwrite
         ]
-        if onlySelected {
-            params["entries"] = conversionOnly ? selectedEntries.filter { !$0.isDirectory }.map(\.id) : Array(selectedEntryIDs)
+        switch scope {
+        case .selected:
+            params["entries"] = selectedEntries.filter { !conversionOnly || !$0.isDirectory }.map(\.id)
+        case .filtered:
+            params["entries"] = visibleFileIDs
+        case .directory:
+            break // Only an explicit directory request may omit entries.
         }
         if convertImage != "original" {
             params["convertImageFormat"] = convertImage
@@ -520,10 +668,12 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
         do {
             let summary: ExtractSummary = try await client.call(method: "extract", params: params, requestId: opId)
-            statusMessage = summary.canceled ? "Extraction canceled" : "Extracted \(summary.extracted) file(s)" + (summary.failed > 0 ? " (\(summary.failed) failed)" : "")
+            statusMessage = (summary.canceled ? localized("Canceled. ") : "") +
+                String(format: localized("%d written, %d converted, %d skipped, %d failed"),
+                       summary.extracted, summary.converted, summary.skipped, summary.failed)
             return summary
         } catch EngineError.canceled {
-            statusMessage = "Extraction canceled"
+            statusMessage = localized("Extraction canceled")
             errorBanner = statusMessage
             return nil
         } catch {
@@ -540,8 +690,8 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         var firstError: String?
 
         var message: String {
-            let counts = "\(converted) converted, \(skipped) skipped, \(failed) failed."
-            return (canceled ? "Canceled. " : "") + counts
+            let counts = String(format: localized("%d converted, %d skipped, %d failed"), converted, skipped, failed)
+            return (canceled ? localized("Canceled. ") : "") + counts
         }
     }
 
@@ -561,7 +711,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
             let isAudio = ["WAV", "OGG"].contains(targetFormat.uppercased())
             if let summary = await runExtract(
                 outputDirectory: outputDirectory,
-                onlySelected: true,
+                scope: .selected,
                 convertImage: isAudio ? "original" : targetFormat.uppercased(),
                 convertAudio: isAudio ? targetFormat.uppercased() : "original",
                 preserveStructure: false,
@@ -651,10 +801,11 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
                 ],
                 requestId: opId
             )
-            statusMessage = "Created \(URL(fileURLWithPath: res.outputPath).lastPathComponent) (\(res.count) files)"
+            createdArchive = URL(fileURLWithPath: res.outputPath)
+            statusMessage = String(format: localized("Created %@"), URL(fileURLWithPath: res.outputPath).lastPathComponent)
             return res
         } catch EngineError.canceled {
-            statusMessage = "Archive creation canceled"
+            statusMessage = localized("Archive creation canceled")
             errorBanner = statusMessage
             return nil
         } catch {

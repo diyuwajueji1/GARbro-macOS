@@ -64,6 +64,56 @@ struct NavigationChecks {
         await vm.goBack()
         try check(vm.listing?.location == images, "Restore subfolder after leaving archive")
 
+        await vm.openPath(root + "/browser.zip", recordRecent: false)
+        try check(vm.tableRows.first?.isParent == true && vm.filteredEntries.count == 6, "Parent is navigation only")
+        vm.selectedEntryIDs = [EntryItem.parent.id]
+        try check(vm.selectedEntries.isEmpty && !vm.canExtract, "Never extract the parent")
+        try check(vm.matches(mask: "*.*").count == 6 && vm.matches(mask: "line?.ks").count == 1, "Classic masks")
+        vm.selectedEntryIDs = ["hello.wav"]
+        try check(vm.suggestedConversion == "WAV", "Audio default")
+        vm.searchText = "line"
+        try check(vm.selectedEntryIDs.isEmpty && vm.defaultScope == .filtered, "Remove invisible selection")
+        try check(Set(vm.visibleFileIDs) == ["line.ks", "LINE2.KS"], "Filter by file name")
+        vm.selectedEntryIDs = ["line.ks"]
+        await vm.refresh()
+        try check(vm.selectedEntryIDs == ["line.ks"] && vm.searchText == "line", "Refresh current selection")
+        let one = await vm.runExtract(outputDirectory: root + "/one", scope: vm.defaultScope,
+                                      convertImage: "original", convertAudio: "original",
+                                      preserveStructure: true, overwrite: false)
+        try check(one?.extracted == 1, "Extract selection within filter")
+        vm.selectedEntryIDs = []
+        let filtered = await vm.runExtract(outputDirectory: root + "/visible", scope: vm.defaultScope,
+                                           convertImage: "original", convertAudio: "original",
+                                           preserveStructure: true, overwrite: false)
+        try check(filtered?.extracted == 2 && !FileManager.default.fileExists(atPath: root + "/visible/sub"),
+                  "Filtered extraction excludes subfolders")
+        vm.searchText = "absent"
+        try check(!vm.canExtract && vm.tableRows.isEmpty, "Disable empty extraction")
+        let empty = await vm.runExtract(outputDirectory: root + "/empty", scope: vm.defaultScope,
+                                        convertImage: "original", convertAudio: "original",
+                                        preserveStructure: true, overwrite: false)
+        try check(empty?.extracted == 0 && !FileManager.default.fileExists(atPath: root + "/empty"),
+                  "Empty filter never falls back to all")
+        vm.resetFilters()
+        vm.typeFilter = .audio
+        try check(vm.visibleFileIDs == ["hello.wav"], "Type filter")
+        vm.resetFilters()
+        vm.selectedEntryIDs = ["data.bin"]
+        if let binary = vm.primarySelectedEntry { await vm.loadPreview(for: binary) }
+        try check(vm.currentPreview?.kind == "binary" && vm.showHexView &&
+                  vm.currentPreview?.contents(hex: false) != vm.currentPreview?.contents(hex: true),
+                  "Text and hexadecimal data are distinct")
+        vm.showInspector = false
+        vm.selectionDidChange()
+        try check(vm.currentPreview == nil, "Closing preview discards stale content")
+        vm.showInspector = true
+        await vm.submitLocation("sub")
+        try check(vm.listing?.location.last == "sub", "Open child by name")
+        await vm.submitLocation("..")
+        try check(vm.listing?.location.last == "" && vm.primarySelectedEntry?.displayName == "sub",
+                  "Select child on return")
+        print("  [PASS] Browser masks, parent row, filters, extraction scope and preview modes")
+
         await vm.openPath(root + "/dialog.zip", recordRecent: false)
         vm.selectedEntryIDs = ["dialog.ks"]
         try check(vm.primarySelectedEntry != nil, "Select script")
@@ -76,11 +126,26 @@ struct NavigationChecks {
         await vm.openPath(root + "/book.txt", recordRecent: false)
         try check(vm.errorBanner != nil && vm.listing?.isVirtual == false && vm.selectedEntryIDs.isEmpty,
                   "Failed open must resync listing")
-        let summary = await vm.runExtract(outputDirectory: root + "/unrelated", onlySelected: false,
+        let summary = await vm.runExtract(outputDirectory: root + "/unrelated", scope: .directory,
                                           convertImage: "original", convertAudio: "original",
                                           preserveStructure: true, overwrite: false)
         try check(summary == nil && !FileManager.default.fileExists(atPath: root + "/unrelated"),
                   "Never extract the physical directory")
+        await vm.openPath(root, recordRecent: false)
+        await vm.refreshFormats()
+        let form = await vm.fetchCreationForm(formatTag: "ZIP")
+        try check(form?.formatTag == "ZIP", "ZIP creation options")
+        let created = await vm.runCreateArchive(outputPath: root + "/created.zip", formatTag: "ZIP",
+                                                 inputs: [root + "/book.txt"], options: [:])
+        try check(created?.count == 1, "Create from selection")
+        await vm.refreshCreatedArchive()
+        try check(vm.primarySelectedEntry?.displayName == "created.zip", "Show and select new archive")
+        await vm.requestExtract()
+        try check(vm.showingExtractSheet && vm.listing?.archiveTag == "ZIP" && vm.defaultScope == .directory,
+                  "Extract a selected archive from a physical directory")
+        vm.showingExtractSheet = false
+        await vm.goUp()
+        try check(vm.primarySelectedEntry?.displayName == "created.zip", "Reselect archive after going up")
         print("  [PASS] Swift navigation, history, script preview, conversion and failed-open recovery")
     }
 }

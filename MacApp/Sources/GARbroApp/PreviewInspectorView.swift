@@ -1,394 +1,248 @@
-// GARbro-macOS - Native macOS Preview Inspector (ImageIO/AppKit, AVFoundation, NSTextView)
-// Licensed under GPL-2.0-only (see LICENSE in repository root).
-
+// SPDX-License-Identifier: GPL-2.0-only
 import AppKit
 import SwiftUI
-
-enum CanvasBackdrop: String, CaseIterable, Identifiable {
-    case checker = "Checker"
-    case dark = "Dark"
-    case light = "Light"
-    var id: String { rawValue }
-}
 
 struct PreviewInspectorView: View {
     @Bindable var vm: AppViewModel
 
-    @ViewState private var zoomScale: CGFloat = 1.0
-    @ViewState private var fitToView: Bool = true
-    @ViewState private var backdrop: CanvasBackdrop = .checker
-
     var body: some View {
         VStack(spacing: 0) {
-            if vm.isPreviewLoading {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("Decoding preview…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let preview = vm.currentPreview {
-                previewHeader(preview)
+            if let item = vm.focusedEntry, !item.isDirectory {
+                header(item)
                 Divider()
-                switch preview.kind {
-                case "image":
-                    imagePreviewBody(preview)
-                case "audio":
-                    audioPreviewBody(preview)
-                case "text", "binary":
-                    textHexPreviewBody(preview)
-                case "directory":
-                    emptyState(symbol: "folder.fill", title: preview.name, subtitle: "Double-click to open folder")
-                default:
-                    emptyState(symbol: "exclamationmark.triangle", title: "Preview Unavailable", subtitle: preview.error ?? "Unsupported or encrypted entry")
-                }
+                if vm.isPreviewLoading {
+                    ProgressView("Loading Preview…").controlSize(.small).frame(maxHeight: .infinity)
+                } else if let preview = vm.currentPreview {
+                    content(preview)
+                    Divider()
+                    details(item, preview)
+                } else { Spacer() }
             } else {
-                emptyState(
-                    symbol: "eye",
-                    title: "No Selection",
-                    subtitle: "Select an image, audio clip, or script to preview before extracting."
-                )
+                summary
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    @ViewBuilder
-    private func previewHeader(_ preview: PreviewResult) -> some View {
+    private func header(_ item: EntryItem) -> some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(URL(fileURLWithPath: preview.name.replacingOccurrences(of: "\\", with: "/")).lastPathComponent)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                HStack(spacing: 6) {
-                    if let tag = preview.formatTag, !tag.isEmpty {
-                        Text(tag)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(.quaternary, in: Capsule())
-                    }
-                    Text(ByteCountFormatter.string(fromByteCount: preview.size, countStyle: .file))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if let w = preview.width, let h = preview.height {
-                        Text("\(w) × \(h)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    if let bpp = preview.bpp {
-                        Text("\(bpp)-bit")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let ox = preview.offsetX, let oy = preview.offsetY, (ox != 0 || oy != 0) {
-                        Text("Offset (\(ox), \(oy))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
+            Image(systemName: item.sfSymbol).foregroundStyle(.secondary)
+            Text(item.displayName).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                .help(item.name).textSelection(.enabled)
             Spacer()
-            if preview.kind == "image" {
-                Button { vm.copyPreviewImageToClipboard() } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .help("Copy Image to Clipboard")
-                .buttonStyle(.borderless)
+            if vm.previewImage != nil {
+                Button("Copy Image") { vm.copyPreviewImageToClipboard() }.help("Copy Image (⇧⌘C)")
             }
-            if preview.filePath != nil {
-                Button { vm.savePreviewAs() } label: {
-                    Image(systemName: "square.and.arrow.down")
+            if let preview = vm.currentPreview, preview.filePath != nil {
+                Button(preview.kind == "image" ? localized("Save PNG…") : localized("Save WAV…")) {
+                    vm.savePreviewAs()
                 }
-                .help("Save Preview As…")
-                .buttonStyle(.borderless)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .controlSize(.small).padding(.horizontal, 12).frame(height: 33)
     }
 
-    @ViewBuilder
-    private func imagePreviewBody(_ preview: PreviewResult) -> some View {
-        VStack(spacing: 0) {
-            // Controls bar
+    @ViewBuilder private func content(_ preview: PreviewResult) -> some View {
+        switch preview.kind {
+        case "image":
+            if let image = vm.previewImage {
+                ImageCanvas(image: image, pixels: CGSize(width: CGFloat(preview.width ?? 0),
+                                                       height: CGFloat(preview.height ?? 0)))
+                    .id(preview.name)
+            } else {
+                Text("Couldn’t display this image.").frame(maxHeight: .infinity)
+            }
+        case "audio":
+            player
+        case "text", "binary":
             HStack(spacing: 10) {
-                Picker("Background", selection: $backdrop) {
-                    ForEach(CanvasBackdrop.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 170)
-
-                Spacer()
-
-                Button {
-                    fitToView = false
-                    zoomScale = max(0.25, zoomScale / 1.25)
-                } label: { Image(systemName: "minus.magnifyingglass") }
-                .buttonStyle(.borderless)
-                .help("Zoom Out")
-
-                Button(fitToView ? "Fit" : "\(Int(zoomScale * 100))%") {
-                    if fitToView {
-                        fitToView = false
-                        zoomScale = 1.0
-                    } else {
-                        fitToView = true
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .frame(minWidth: 52)
-
-                Button {
-                    fitToView = false
-                    zoomScale = min(8.0, zoomScale * 1.25)
-                } label: { Image(systemName: "plus.magnifyingglass") }
-                .buttonStyle(.borderless)
-                .help("Zoom In")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.bar)
-
-            Divider()
-
-            GeometryReader { geo in
-                ZStack {
-                    backdropView
-                    if let img = vm.previewImage {
-                        if fitToView {
-                            Image(nsImage: img)
-                                .resizable()
-                                .interpolation(zoomScale > 2 ? .none : .high)
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: geo.size.width - 16, maxHeight: geo.size.height - 16)
-                                .shadow(color: .black.opacity(0.15), radius: 3)
-                        } else {
-                            ScrollView([.horizontal, .vertical]) {
-                                Image(nsImage: img)
-                                    .resizable()
-                                    .interpolation(zoomScale >= 2 ? .none : .high)
-                                    .frame(
-                                        width: max(1, img.size.width * zoomScale),
-                                        height: max(1, img.size.height * zoomScale)
-                                    )
-                                    .padding(16)
-                                    .frame(
-                                        minWidth: geo.size.width,
-                                        minHeight: geo.size.height,
-                                        alignment: .center
-                                    )
-                            }
-                        }
-                    } else {
-                        Text("Failed to render decoded image.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            fitToView = false
-                            zoomScale = min(8.0, max(0.25, value))
-                        }
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var backdropView: some View {
-        switch backdrop {
-        case .checker:
-            CheckerboardView()
-        case .dark:
-            Color(white: 0.12)
-        case .light:
-            Color(white: 0.94)
-        }
-    }
-
-    @ViewBuilder
-    private func audioPreviewBody(_ preview: PreviewResult) -> some View {
-        VStack(spacing: 20) {
-            Spacer()
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(.quaternary)
-                    .frame(width: 96, height: 96)
-                Image(systemName: vm.isPlayingAudio ? "waveform" : "music.note")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.tint)
-                    .symbolEffect(.variableColor.iterative, isActive: vm.isPlayingAudio)
-            }
-
-            VStack(spacing: 4) {
-                Text(URL(fileURLWithPath: preview.name.replacingOccurrences(of: "\\", with: "/")).lastPathComponent)
-                    .font(.title3.weight(.medium))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                HStack(spacing: 10) {
-                    if let sr = preview.sampleRate {
-                        Label("\(sr) Hz", systemImage: "dot.radiowaves.left.and.right")
-                    }
-                    if let ch = preview.channels {
-                        Text(ch == 1 ? "Mono" : (ch == 2 ? "Stereo" : "\(ch) ch"))
-                    }
-                    if let bits = preview.bitsPerSample {
-                        Text("\(bits)-bit")
-                    }
-                    if let br = preview.bitrate, br > 0 {
-                        Text("\(br / 1000) kbps")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-
-            // Scrubber
-            VStack(spacing: 4) {
-                Slider(
-                    value: Binding(
-                        get: { vm.audioCurrentTime },
-                        set: { vm.seekAudio(to: $0) }
-                    ),
-                    in: 0...max(0.01, vm.audioDuration)
-                )
-                HStack {
-                    Text(formatDuration(vm.audioCurrentTime))
-                    Spacer()
-                    Text(formatDuration(vm.audioDuration))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 24)
-
-            // Playback controls
-            HStack(spacing: 20) {
-                Button { vm.seekAudio(to: 0) } label: {
-                    Image(systemName: "backward.end.fill").font(.title3)
-                }
-                .buttonStyle(.borderless)
-
-                Button { vm.toggleAudioPlayback() } label: {
-                    Image(systemName: vm.isPlayingAudio ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 44))
-                }
-                .buttonStyle(.borderless)
-                .keyboardShortcut(.space, modifiers: [])
-
-                Button {
-                    vm.seekAudio(to: 0)
-                    if vm.isPlayingAudio { vm.toggleAudioPlayback() }
-                } label: {
-                    Image(systemName: "stop.fill").font(.title3)
-                }
-                .buttonStyle(.borderless)
-            }
-
-            // Volume
-            HStack(spacing: 8) {
-                Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                Slider(value: $vm.audioVolume, in: 0...1)
-                    .frame(width: 140)
-                Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
-            }
-
-            Spacer()
-        }
-        .padding()
-    }
-
-    @ViewBuilder
-    private func textHexPreviewBody(_ preview: PreviewResult) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Picker("Mode", selection: $vm.showHexView) {
+                Picker("View", selection: $vm.showHexView) {
                     Text("Text").tag(false)
                     Text("Hex").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 110)
-
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 if !vm.showHexView {
                     Picker("Encoding", selection: $vm.selectedEncoding) {
                         ForEach(TextEncodingOption.allCases) { enc in
-                            Text(enc.label).tag(enc)
+                            Text(localized(enc.label)).tag(enc)
                         }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 185)
-                    .onChange(of: vm.selectedEncoding) { _, _ in
-                        vm.reloadPreviewEncoding()
-                    }
+                    }.frame(maxWidth: 225)
+                    .onChange(of: vm.selectedEncoding) { _, _ in vm.reloadPreviewEncoding() }
                 }
-
-                Spacer()
-                if preview.truncated == true {
-                    Text("Truncated preview")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.bar)
-
+                Spacer(minLength: 0)
+            }.controlSize(.small).padding(.horizontal, 12).frame(height: 32)
             Divider()
-
-            let displayString: String = {
-                if vm.showHexView || preview.kind == "binary" && vm.showHexView {
-                    return preview.hexDump ?? ""
-                }
-                if preview.kind == "binary" && !vm.showHexView {
-                    return preview.hexDump ?? preview.textContent ?? ""
-                }
-                return preview.textContent ?? ""
-            }()
-
-            NativeMonospaceTextView(text: displayString)
-        }
-        .onAppear {
-            vm.showHexView = (preview.kind == "binary")
-        }
-        .onChange(of: preview.name) { _, _ in
-            vm.showHexView = (preview.kind == "binary")
+            NativeMonospaceTextView(text: preview.contents(hex: vm.showHexView))
+        default:
+            VStack(spacing: 8) {
+                Text("Preview Unavailable").font(.headline)
+                if let error = preview.error { Text(error).textSelection(.enabled).foregroundStyle(.secondary) }
+            }.padding().frame(maxHeight: .infinity)
         }
     }
 
-    @ViewBuilder
-    private func emptyState(symbol: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 34))
-                .foregroundStyle(.tertiary)
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 240)
+    private func details(_ item: EntryItem, _ preview: PreviewResult) -> some View {
+        var info = [String]()
+        if let tag = preview.formatTag, !tag.isEmpty { info.append(tag) }
+        if let w = preview.width, let h = preview.height { info.append("\(w) × \(h)") }
+        let bits = preview.bpp ?? Int(preview.bitsPerSample ?? 0)
+        if bits > 0 { info.append("\(bits)-bit") }
+        if let x = preview.offsetX, let y = preview.offsetY, x != 0 || y != 0 { info.append("(\(x), \(y))") }
+        if let rate = preview.sampleRate { info.append("\(rate) Hz") }
+        if let channels = preview.channels { info.append("\(channels) ch") }
+        if let rate = preview.bitrate, rate > 0 { info.append("\(rate / 1000) kbps") }
+        if !vm.showHexView, let encoding = preview.encoding { info.append(encoding.uppercased()) }
+        info.append(item.formattedSize)
+        if item.isPacked, item.unpackedSize > 0, item.unpackedSize != item.size {
+            info.append("→ " + ByteCountFormatter.string(fromByteCount: Int64(item.unpackedSize), countStyle: .file))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
+        if vm.listing?.isVirtual == true { info.append(item.formattedOffset) }
+        let description = info.joined(separator: "   ")
+        return HStack(spacing: 8) {
+            Text(description).lineLimit(1).help(description).textSelection(.enabled)
+            Spacer(minLength: 0)
+            if vm.showHexView && preview.size > 16384 {
+                Text("First 16 KiB").fixedSize()
+            } else if preview.truncated == true {
+                Text("First 512 KiB").fixedSize()
+            }
+        }
+        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        .padding(.horizontal, 12).frame(height: 27)
     }
 
-    private func formatDuration(_ seconds: TimeInterval) -> String {
-        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
-        let mins = Int(seconds) / 60
-        let secs = Int(seconds) % 60
-        let tenths = Int((seconds - floor(seconds)) * 10)
-        return String(format: "%d:%02d.%d", mins, secs, tenths)
+    private var summary: some View {
+        let items = vm.selectedEntries
+        let folder = vm.focusedEntry
+        let archive = vm.listing?.isVirtual == true
+        return VStack(spacing: 10) {
+            if let folder {
+                Image(systemName: folder.sfSymbol).font(.system(size: 38)).foregroundStyle(.tint)
+                Text(folder.isParent ? localized("Enclosing Folder") : folder.displayName)
+                    .lineLimit(2).truncationMode(.middle).font(.headline)
+                Button("Open") { Task { await vm.enterEntry(folder) } }
+            } else if items.count > 1 {
+                Image(systemName: "doc.on.doc").font(.largeTitle).foregroundStyle(.secondary)
+                Text("\(items.count) selected").font(.headline)
+                let names = items.prefix(4).map(\.displayName)
+                Text(names.joined(separator: "\n") + (items.count > 4 ? "\n…" : ""))
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary).lineLimit(5)
+                HStack {
+                    if archive {
+                        Button("Extract Selection…") { Task { await vm.requestExtract() } }
+                    } else {
+                        Button("Create Archive…") { vm.showingCreateArchiveSheet = true }.disabled(!vm.canCreate)
+                    }
+                    Button("Convert…") { vm.showingConvertSheet = true }.disabled(!vm.canConvert)
+                }
+            } else if let listing = vm.listing {
+                if archive {
+                    Image(systemName: "archivebox").font(.largeTitle).foregroundStyle(.secondary)
+                    Text(listing.breadcrumbs.last?.label ?? "").font(.headline)
+                    if let description = listing.archiveDescription {
+                        Text(description).foregroundStyle(.secondary)
+                    }
+                    Button(vm.isFiltering ? localized("Extract Filtered Files…") : localized("Extract All…")) {
+                        Task { await vm.requestExtract() }
+                    }.disabled(!vm.canExtract)
+                } else {
+                    Image(systemName: "archivebox").font(.largeTitle).foregroundStyle(.secondary)
+                    Button("Open Archive or Folder…") { vm.presentOpenPanel() }.disabled(!vm.canBrowse)
+                    Text("You can also drop an archive here.").foregroundStyle(.secondary)
+                }
+                Text("Select a file to preview it.").foregroundStyle(.secondary)
+            }
+        }
+        .padding(24).multilineTextAlignment(.center)
+    }
+
+    private var player: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "waveform").font(.system(size: 44)).foregroundStyle(.secondary)
+            VStack(spacing: 4) {
+                Slider(value: Binding(get: { vm.audioCurrentTime }, set: vm.seekAudio),
+                       in: 0...max(0.01, vm.audioDuration)).accessibilityLabel("Position")
+                HStack {
+                    Text(duration(vm.audioCurrentTime))
+                    Spacer()
+                    Text(duration(vm.audioDuration))
+                }.font(.callout.monospacedDigit())
+            }
+            HStack(spacing: 24) {
+                Button { vm.seekAudio(to: 0) } label: { Label("Restart", systemImage: "backward.end.fill") }
+                Button { vm.toggleAudioPlayback() } label: {
+                    Label(vm.isPlayingAudio ? localized("Pause") : localized("Play"),
+                          systemImage: vm.isPlayingAudio ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 44))
+                }.keyboardShortcut(.space, modifiers: .option)
+                Button {
+                    vm.seekAudio(to: 0)
+                    if vm.isPlayingAudio { vm.toggleAudioPlayback() }
+                } label: { Label("Stop", systemImage: "stop.fill") }
+            }.labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
+            HStack {
+                Image(systemName: "speaker.fill")
+                Slider(value: $vm.audioVolume, in: 0...1).frame(width: 145).accessibilityLabel("Volume")
+                Image(systemName: "speaker.wave.3.fill")
+            }.foregroundStyle(.secondary).controlSize(.small)
+        }.frame(maxWidth: 390, maxHeight: .infinity).padding(24).disabled(vm.audioDuration <= 0)
+    }
+
+    private func duration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        return String(format: "%d:%02d.%d", Int(seconds) / 60, Int(seconds) % 60, Int(seconds * 10) % 10)
+    }
+}
+
+private struct ImageCanvas: View {
+    let image: NSImage
+    let pixels: CGSize
+    @Environment(\.displayScale) private var displayScale
+    @AppStorage("imageBackground") private var background = "Checker"
+    @ViewState private var scale: CGFloat?
+    @ViewState private var initialScale: CGFloat?
+
+    var body: some View {
+        GeometryReader { frame in
+            let w = max(1, pixels.width > 0 ? pixels.width / displayScale : image.size.width)
+            let h = max(1, pixels.height > 0 ? pixels.height / displayScale : image.size.height)
+            let fit = max(0.001, min((frame.size.width - 16) / w, (frame.size.height - 50) / h))
+            let zoom = scale ?? fit
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Picker("Background", selection: $background) {
+                        Text("Checker").tag("Checker")
+                        Text("Light").tag("Light")
+                        Text("Dark").tag("Dark")
+                    }.labelsHidden().fixedSize()
+                    Spacer(minLength: 0)
+                    Button("Fit") { scale = nil }.disabled(scale == nil)
+                    Button("100%") { scale = 1 }.disabled(scale == 1)
+                    Button { scale = max(min(fit, 0.01), zoom / 1.25) } label: {
+                        Label("Zoom Out", systemImage: "minus.magnifyingglass").labelStyle(.iconOnly)
+                    }.buttonStyle(.borderless)
+                    Text(Double(zoom).formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit().frame(minWidth: 40)
+                    Button { scale = min(max(16, fit), zoom * 1.25) } label: {
+                        Label("Zoom In", systemImage: "plus.magnifyingglass").labelStyle(.iconOnly)
+                    }.buttonStyle(.borderless)
+                }.padding(.horizontal, 10).controlSize(.small).frame(height: 33)
+                Divider()
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: image).resizable().interpolation(zoom >= 2 ? .none : .high)
+                        .frame(width: w * zoom, height: h * zoom)
+                        .frame(minWidth: frame.size.width, minHeight: max(1, frame.size.height - 34))
+                }
+                .background {
+                    if background == "Checker" { CheckerboardView() }
+                    else { Color(white: background == "Light" ? 0.94 : 0.12) }
+                }
+                .gesture(MagnifyGesture().onChanged { value in
+                    if initialScale == nil { initialScale = zoom }
+                    scale = min(max(16, fit), max(min(fit, 0.01), (initialScale ?? zoom) * value.magnification))
+                }.onEnded { _ in initialScale = nil })
+            }
+        }
     }
 }
 
@@ -446,7 +300,9 @@ struct NativeMonospaceTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         if let textView = scrollView.documentView as? NSTextView, textView.string != text {
             textView.string = text
-            textView.scrollToBeginningOfDocument(nil)
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            scrollView.contentView.scroll(to: .zero)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
         }
     }
 }

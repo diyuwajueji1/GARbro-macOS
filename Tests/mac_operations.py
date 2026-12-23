@@ -32,6 +32,8 @@ def check_navigation(root, runner):
     nested = io.BytesIO()
     archive(nested, {"inside.txt": "inner"})
     archive(root / "A/box.zip", {"images/inner.zip": nested.getvalue(), "images/a.txt": "outer"})
+    archive("browser.zip", {"line.ks": "abc", "LINE2.KS": "def", "sub/hidden.ks": "nested",
+                            "hello.wav": "not audio", "plain": "text", "data.bin": b"\x00" * 32})
     archive("dialog.zip", {"dialog.ks": "a" * 8192})
     Path("book.txt").write_text("plain text")
     archive("boundary.zip", {"boundary.ks": "a" * (512 * 1024 - 1) + "音楽"})

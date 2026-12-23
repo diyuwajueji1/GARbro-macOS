@@ -8,6 +8,12 @@ import SwiftUI
 /// (where Apple's Xcode-only SwiftUIMacros plugin for the macro overload of @State is absent).
 typealias ViewState = SwiftUI.State
 
+func localized(_ key: String) -> String {
+    NSLocalizedString(key, comment: "")
+}
+
+enum ExtractionScope: Hashable { case selected, filtered, directory }
+
 struct EngineStatus: Codable, Sendable {
     let archiveFormats: Int
     let imageFormats: Int
@@ -61,7 +67,16 @@ struct EntryItem: Codable, Identifiable, Hashable, Sendable {
         return String(format: "0x%08llX", offset)
     }
 
+    // The parent row belongs only to the browser, never to the archive.
+    static let parent = EntryItem(name: "\0parent", displayName: "..", type: "directory",
+                                  offset: -1, size: 0, unpackedSize: 0, isPacked: false,
+                                  isDirectory: true, extensionName: "")
+    var isParent: Bool { id == Self.parent.id }
+    var canOpenAsArchive: Bool { !isDirectory && !["image", "audio", "script"].contains(type) }
+    var isArchive: Bool { !isDirectory && (type.lowercased() == "archive" || sfSymbol == "archivebox") }
+
     var sfSymbol: String {
+        if isParent { return "arrow.turn.up.left" }
         if isDirectory { return "folder.fill" }
         switch type.lowercased() {
         case "image": return "photo"
@@ -78,11 +93,12 @@ struct EntryItem: Codable, Identifiable, Hashable, Sendable {
     }
 
     var typeDisplay: String {
-        if isDirectory { return "Folder" }
+        if isParent { return "" }
+        if isDirectory { return localized("Folder") }
         if !type.isEmpty {
-            return type.capitalized + (extensionName.isEmpty ? "" : " (\(extensionName.uppercased()))")
+            return localized(type.capitalized) + (extensionName.isEmpty ? "" : " (\(extensionName.uppercased()))")
         }
-        return extensionName.isEmpty ? "File" : extensionName.uppercased()
+        return extensionName.isEmpty ? localized("File") : extensionName.uppercased()
     }
 }
 
@@ -121,6 +137,12 @@ struct PreviewResult: Codable, Sendable {
     let hexDump: String?
     let truncated: Bool?
     let error: String?
+}
+
+extension PreviewResult {
+    func contents(hex: Bool) -> String {
+        (hex ? hexDump : textContent) ?? ""
+    }
 }
 
 struct FormatInfo: Codable, Identifiable, Hashable, Sendable {

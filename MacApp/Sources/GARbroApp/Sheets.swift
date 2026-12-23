@@ -469,7 +469,7 @@ struct CreateArchiveSheet: View {
                         }
                         .padding(6)
                     }
-                    .frame(maxHeight: 170)
+                    .frame(minHeight: 220, maxHeight: 320)
                 }
             }
 

@@ -209,6 +209,20 @@ try:
                 assert b1 == b2, f"{fmt}: byte mismatch on {rel} ({len(b1)} vs {len(b2)})"
         print(f"  [PASS] {fmt}: create -> list ({arc_fmt}, {cnt} entries) -> byte-exact extract (PNG + WAV + Shift-JIS)")
 
+    # 4b) Verify CxEncryption (OnDeserialized callback in Formats.dat v148) end-to-end create -> decrypt -> preview!
+    cx_scheme = "9 -Nine- Kokonotsu Kokonoka Kokonoiro"
+    cx_xp3 = os.path.join(work, "sample_cx_nine.xp3")
+    run("create", cx_xp3, "--format", "XP3", src, "--option", f"scheme={cx_scheme}", "--option", "retainStructure=true")
+    cx_out = os.path.join(work, "ext_cx_nine")
+    run("extract", cx_xp3, "-o", cx_out, "--scheme", cx_scheme)
+    for rel in ["cg/sprite_テスト.png", "voice/bgm.wav", "script/scene01.ks"]:
+        base = os.path.basename(rel).lower()
+        found = [os.path.join(dp, fn) for dp, _, fns in os.walk(cx_out) for fn in fns if fn.lower() == base]
+        assert found, f"CxEncryption XP3: missing extracted file {rel}"
+        with open(os.path.join(src, rel), "rb") as f1, open(found[0], "rb") as f2:
+            assert f1.read() == f2.read(), f"CxEncryption XP3: byte mismatch on {rel}"
+    print(f"  [PASS] XP3 CxEncryption ({cx_scheme}): Formats.dat [OnDeserialized] + byte-exact decrypt verified")
+
     # 5) Image conversions: PNG -> TGA, BMP, TIFF, JPEG, and TGA -> PNG round-trip
     for tgt in ["TGA", "BMP", "TIFF", "JPEG"]:
         out_img = os.path.join(work, f"conv.{tgt.lower()}")

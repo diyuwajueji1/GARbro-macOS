@@ -8,6 +8,7 @@ using System.Formats.Nrbf;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Serialization;
 
 namespace GameRes.MacCompat.Serialization
 {
@@ -21,6 +22,7 @@ namespace GameRes.MacCompat.Serialization
         private readonly Dictionary<string, Assembly> m_allowedAssemblies;
         private readonly Dictionary<string, Type> m_typeCache = new Dictionary<string, Type>(StringComparer.Ordinal);
         private readonly Dictionary<SerializationRecordId, object> m_instances = new Dictionary<SerializationRecordId, object>();
+        private readonly List<object> m_deserializedObjects = new List<object>();
 
         private static readonly HashSet<string> AllowedSystemTypes = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -71,7 +73,39 @@ namespace GameRes.MacCompat.Serialization
         public object Deserialize(Stream stream)
         {
             var root = NrbfDecoder.Decode(stream);
-            return Materialize(root);
+            object result = Materialize(root);
+
+            // Invoke [OnDeserialized] and IDeserializationCallback after the entire object graph is materialized
+            var ctx = new StreamingContext(StreamingContextStates.All);
+            foreach (var obj in m_deserializedObjects)
+                InvokeLifecycleCallbacks(obj, typeof(OnDeserializedAttribute), ctx);
+            foreach (var obj in m_deserializedObjects)
+                if (obj is IDeserializationCallback cb)
+                    cb.OnDeserialization(null);
+
+            return result;
+        }
+
+        private static void InvokeLifecycleCallbacks(object instance, Type attrType, StreamingContext ctx)
+        {
+            if (instance == null)
+                return;
+            var hierarchy = new List<Type>();
+            for (Type t = instance.GetType(); t != null && t != typeof(object); t = t.BaseType)
+                hierarchy.Add(t);
+            // Match .NET serialization order: base class callbacks before derived class callbacks
+            for (int i = hierarchy.Count - 1; i >= 0; i--)
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                foreach (var mi in hierarchy[i].GetMethods(flags))
+                {
+                    if (!mi.IsDefined(attrType, inherit: false))
+                        continue;
+                    var parms = mi.GetParameters();
+                    if (parms.Length == 1 && parms[0].ParameterType == typeof(StreamingContext))
+                        mi.Invoke(instance, new object[] { ctx });
+                }
+            }
         }
 
         private object Materialize(SerializationRecord record)
@@ -304,6 +338,8 @@ namespace GameRes.MacCompat.Serialization
             object instance = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(targetType);
             m_instances[cls.Id] = instance;
 
+            InvokeLifecycleCallbacks(instance, typeof(OnDeserializingAttribute), new StreamingContext(StreamingContextStates.All));
+
             // Populate fields walking the full inheritance hierarchy
             var allFields = GetAllInstanceFields(targetType);
             foreach (string memberName in cls.MemberNames)
@@ -316,6 +352,7 @@ namespace GameRes.MacCompat.Serialization
                 fi.SetValue(instance, val);
             }
 
+            m_deserializedObjects.Add(instance);
             return instance;
         }
 

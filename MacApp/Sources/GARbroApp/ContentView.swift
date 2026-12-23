@@ -20,7 +20,7 @@ struct ContentView: View {
 
                 if vm.showInspector {
                     PreviewInspectorView(vm: vm)
-                        .frame(minWidth: 300, idealWidth: 400, maxWidth: 680, maxHeight: .infinity)
+                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 680, maxHeight: .infinity)
                 }
             }
         }
@@ -271,27 +271,27 @@ struct ContentView: View {
                             .truncationMode(.middle)
                     }
                 }
-                .width(min: 180, ideal: 260)
+                .width(min: 140, ideal: 210)
 
                 TableColumn("Type", value: \.typeDisplay) { entry in
                     Text(entry.typeDisplay)
                         .foregroundStyle(.secondary)
                 }
-                .width(min: 75, ideal: 100, max: 130)
+                .width(min: 70, ideal: 95, max: 120)
 
                 TableColumn("Size", value: \.size) { entry in
                     Text(entry.formattedSize)
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                .width(min: 70, ideal: 88, max: 110)
+                .width(min: 68, ideal: 78, max: 100)
 
                 TableColumn("Offset", value: \.offset) { entry in
                     Text(entry.formattedOffset)
                         .font(.caption.monospaced())
                         .foregroundStyle(.tertiary)
                 }
-                .width(min: 80, ideal: 95, max: 115)
+                .width(min: 72, ideal: 86, max: 105)
             }
             .contextMenu(forSelectionType: EntryItem.ID.self) { ids in
                 if let firstID = ids.first,

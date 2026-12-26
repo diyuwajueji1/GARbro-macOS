@@ -30,7 +30,9 @@ if [[ -n "${APP_VERSION:-}" ]]; then
     CLEAN_VER="${APP_VERSION#v}"
     SHORT_VER="${CLEAN_VER%%-*}"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT_VER" "$APP_BUNDLE/Contents/Info.plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $CLEAN_VER" "$APP_BUNDLE/Contents/Info.plist"
+    # macOS uses a compact build suffix. Keep the full tag for CLI and package names.
+    BUILD_VER="${CLEAN_VER/-beta./b}"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_VER" "$APP_BUNDLE/Contents/Info.plist"
 fi
 cp -R "$ENGINE_DIR/"* "$APP_BUNDLE/Contents/Resources/engine/"
 ln -sf "../Resources/engine/garbro-cli" "$APP_BUNDLE/Contents/MacOS/garbro-cli"

@@ -8,7 +8,7 @@ GARbro for macOS 是 [morkt/GARbro](https://github.com/morkt/GARbro) 的非官�
 
 支持搭载 Apple 芯片（arm64）且运行 macOS 14 或更高版本的 Mac。[自动化测试](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml)在 macOS 15 上运行，macOS 14 尚未实测。
 
-[v1.1.0 下载页](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0)提供两种安装包，均已包含 .NET 运行时。
+当前正式版为 [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/latest)。如需试用跨包搜索、MCP 服务和新增格式，请下载 [v1.1.0 Beta 1 测试版](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0-beta.1)。DMG 和独立命令行工具均已包含 .NET 运行时。
 
 | 文件 | 安装方式 |
 | --- | --- |
@@ -28,7 +28,7 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 
 ## 格式支持
 
-1.1.0 从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了 52 个资源包处理器和 36 个图像解码器。macOS 版现有 649 个资源包处理器，其中 21 个支持创建资源包。
+1.1.0 Beta 1 从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了 52 个资源包处理器和 36 个图像解码器。macOS 版现有 649 个资源包处理器，其中 21 个支持创建资源包。
 
 | 格式 | macOS 版支持情况 |
 | --- | --- |

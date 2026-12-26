@@ -39,10 +39,12 @@ RESOURCES="$DMG_STAGE/GARbro.app/Contents/Resources"
 mkdir -p "$DMG_STAGE"
 cp -a "$APP_BUNDLE" "$DMG_STAGE/GARbro.app"
 codesign --verify --deep --strict "$DMG_STAGE/GARbro.app"
-if [[ "$SAFE_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ "$SAFE_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-zA-Z]+([.-][0-9a-zA-Z]+)*)?$ ]]; then
     APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DMG_STAGE/GARbro.app/Contents/Info.plist")"
-    if [[ "v$APP_VERSION" != "$SAFE_VER" ]]; then
-        echo "Error: app version $APP_VERSION does not match $SAFE_VER. Rebuild with APP_VERSION=$SAFE_VER." >&2
+    APP_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$DMG_STAGE/GARbro.app/Contents/Info.plist")"
+    EXPECTED="${SAFE_VER#v}"
+    if [[ "$APP_VERSION" != "${EXPECTED%%-*}" || "$APP_BUILD" != "${EXPECTED/-beta./b}" ]]; then
+        echo "Error: app version $APP_VERSION ($APP_BUILD) does not match $SAFE_VER. Rebuild with APP_VERSION=$SAFE_VER." >&2
         exit 1
     fi
 fi
@@ -88,7 +90,7 @@ CLI="$STAGING/unpacked/$CLI_STEM/garbro-cli"
 codesign --verify --deep --strict "$APP"
 codesign --verify --strict "$CLI"
 cmp "$APP/Contents/MacOS/garbro-cli" "$CLI"
-if [[ "$SAFE_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ "$SAFE_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-zA-Z]+([.-][0-9a-zA-Z]+)*)?$ ]]; then
     test "$("$CLI" --version)" = "garbro-cli ${SAFE_VER#v}"
     test "$("$APP/Contents/MacOS/garbro-cli" --version)" = "garbro-cli ${SAFE_VER#v}"
 fi

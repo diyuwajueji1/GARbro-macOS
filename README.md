@@ -8,7 +8,7 @@ GARbro for macOS is an unofficial port of [morkt/GARbro](https://github.com/mork
 
 Requires macOS 14 or later on Apple silicon (arm64). [CI](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml) runs on macOS 15. macOS 14 remains untested.
 
-Both [v1.1.0 packages](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0) include the .NET runtime.
+[v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/latest) is the current stable release. To try cross-archive search, the MCP server and the updated format handlers, download [v1.1.0 Beta 1](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0-beta.1). Both the DMG and the CLI archive include the .NET runtime.
 
 | Package | Installation |
 | --- | --- |
@@ -28,7 +28,7 @@ WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr
 
 ## Format support
 
-Version 1.1.0 adds 52 archive handlers and 36 image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). Of the 649 archive handlers in this build, 21 support archive creation.
+Version 1.1.0 Beta 1 adds 52 archive handlers and 36 image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). Of the 649 archive handlers in this build, 21 support archive creation.
 
 | Format | Support on macOS |
 | --- | --- |

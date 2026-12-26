@@ -35,6 +35,7 @@ using GameRes.Compression;
 using GameRes.Cryptography;
 using GameRes.Formats.Strings;
 using System.Collections;
+using System.Windows;
 
 namespace GameRes.Formats.ExHibit
 {
@@ -46,6 +47,7 @@ namespace GameRes.Formats.ExHibit
         public int  DataSize;
         public int  AlphaSize;
         public int  PaletteSize;
+        public string BaseFileName; //Full path of the base image
     }
 
     [Serializable]
@@ -81,7 +83,7 @@ namespace GameRes.Formats.ExHibit
         public override ImageMetaData ReadMetaData (IBinaryStream stream)
         {
             stream.Position = 4;
-            return new GyuMetaData
+            var info = new GyuMetaData
             {
                 Flags   = stream.ReadUInt16(),
                 CompressionMode = stream.ReadUInt16(),
@@ -93,6 +95,21 @@ namespace GameRes.Formats.ExHibit
                 AlphaSize   = stream.ReadInt32(),
                 PaletteSize = stream.ReadInt32(),
             };
+
+            if (info.Flags == 0x80 && stream.Length > 1044) //Diff image
+            {
+                stream.Position = stream.Length - 1008;
+                var meta_ary = stream.ReadCString(14).Split(',');
+                if (meta_ary.Length == 3 && uint.TryParse (meta_ary[0], out uint baseId)
+                    && int.TryParse (meta_ary[1], out int x) && int.TryParse (meta_ary[2], out int y))
+                {
+                    info.BaseFileName = VFS.ChangeFileName (stream.Name, baseId.ToString ("D4") + ".gyu");
+                    info.OffsetX = x;
+                    info.OffsetY = y;
+                }
+            }
+
+            return info;
         }
 
         IDictionary CurrentMap = null;
@@ -123,7 +140,35 @@ namespace GameRes.Formats.ExHibit
             }
             var reader = new GyuReader (stream.AsStream, meta);
             reader.Unpack();
-            return ImageData.CreateFlipped (meta, reader.Format, reader.Palette, reader.Data, reader.Stride);
+            var image = ImageData.CreateFlipped(meta, reader.Format, reader.Palette, reader.Data, reader.Stride);
+
+            if (meta.Flags == 0x80) //Diff image
+                image = CompositeImage(image, meta);
+
+            return image;
+        }
+
+        private ImageData CompositeImage(ImageData image, GyuMetaData meta)
+        {
+            if (string.IsNullOrEmpty (meta.BaseFileName) || !VFS.FileExists (meta.BaseFileName))
+                return image;
+            using var input = VFS.OpenBinaryStream (meta.BaseFileName);
+            var background = ReadMetaData (input) as GyuMetaData;
+            // Do not follow cycles between two differential images.
+            if (background == null || background.BaseFileName != null || meta.OffsetX < 0 || meta.OffsetY < 0
+                || meta.OffsetX > (long)background.Width - meta.Width
+                || meta.OffsetY > (long)background.Height - meta.Height)
+                return image;
+            background.FileName = meta.BaseFileName;
+            var canvas = Read (input, background);
+            int stride = checked (background.iWidth * 4);
+            int offset = checked (meta.OffsetY * stride + meta.OffsetX * 4);
+            var pixels = new byte[checked (stride * background.iHeight)];
+            var bg = new FormatConvertedBitmap (canvas.Bitmap, PixelFormats.Bgra32, null, 100);
+            bg.CopyPixels (Int32Rect.Empty, pixels, stride, 0);
+            var layer = new FormatConvertedBitmap (image.Bitmap, PixelFormats.Bgra32, null, 100);
+            layer.CopyPixels (Int32Rect.Empty, pixels, stride, offset);
+            return ImageData.Create (background, PixelFormats.Bgra32, null, pixels, stride);
         }
 
         public override void Write (Stream file, ImageData image)

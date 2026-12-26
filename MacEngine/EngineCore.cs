@@ -152,7 +152,6 @@ namespace GARbro.MacEngine
 
         public EngineCore()
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             m_cacheDir = Path.Combine(Path.GetTempPath(), $"garbro-cache-{Environment.ProcessId}");
             Directory.CreateDirectory(m_cacheDir);
 
@@ -354,6 +353,7 @@ namespace GARbro.MacEngine
                 case bool when bool.TryParse(raw, out var flag): value = flag; break;
                 case int when int.TryParse(raw, out var number): value = number; break;
                 case uint when uint.TryParse(raw, out var unsigned): value = unsigned; break;
+                case string when setting is FixedSetSetting { ValuesSet: not null }: value = raw; break;
                 case Encoding when int.TryParse(raw, out var page) && page > 0:
                     try { value = Encoding.GetEncoding(page); }
                     catch (NotSupportedException ex) { throw new ArgumentException("Unsupported code page.", ex); }

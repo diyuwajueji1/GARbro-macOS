@@ -23,6 +23,7 @@
 // IN THE SOFTWARE.
 //
 
+using GameRes.Formats.Strings;
 using System;
 using System.ComponentModel.Composition;
 using System.IO;
@@ -36,6 +37,7 @@ namespace GameRes.Formats.DigitalWorks
         public int  PaletteSize;
         public int  HeaderSize;
         public int  Colors;
+        public byte Alpha;
     }
 
     [Export(typeof(ImageFormat))]
@@ -48,7 +50,15 @@ namespace GameRes.Formats.DigitalWorks
         public Tim2Format ()
         {
             Extensions = new string[] { "tm2", "ext" };
+            Settings = new[] { AlphaFormat };
         }
+
+        FixedSetSetting AlphaFormat = new FixedSetSetting(Properties.Settings.Default)
+        {
+            Name = "TIM2AlphaFormat",
+            Text = arcStrings.Tim2AlphaFormat,
+            ValuesSet = new[] { "Opaque", "PS2", "RGBA" },
+        };
 
         public override ImageMetaData ReadMetaData (IBinaryStream file)
         {
@@ -59,8 +69,17 @@ namespace GameRes.Formats.DigitalWorks
             case 1: bpp = 16; break;
             case 2: bpp = 24; break;
             case 3: bpp = 32; break;
+            case 4: bpp = 4; break; //16color
             case 5: bpp = 8; break;
             default: return null;
+            }
+            byte alpha;
+            switch (AlphaFormat.Get<String>())
+            {
+                case "Opaque": alpha = 0; break;
+                case "PS2": alpha = 7; break;
+                case "RGBA":
+                default: alpha = 8; break;
             }
             return new Tim2MetaData {
                 Width  = header.ToUInt16 (0x24),
@@ -69,6 +88,7 @@ namespace GameRes.Formats.DigitalWorks
                 PaletteSize = header.ToInt32 (0x14),
                 HeaderSize = header.ToUInt16 (0x1C),
                 Colors  = header.ToUInt16 (0x1E),
+                Alpha = alpha,
             };
         }
 
@@ -99,37 +119,52 @@ namespace GameRes.Formats.DigitalWorks
             m_info = info;
             switch (info.BPP)
             {
-            case 8:  Format = PixelFormats.Indexed8; break;
-            case 16: Format = PixelFormats.Bgr555; break;
-            case 24: Format = PixelFormats.Bgr24;  break;
-            case 32: Format = PixelFormats.Bgra32; break;
+                case 4:  Format = PixelFormats.Indexed4; break;
+                case 8:  Format = PixelFormats.Indexed8; break;
+                case 16: Format = PixelFormats.Bgr555; break;
+                case 24: Format = PixelFormats.Bgr24;  break;
+                case 32: Format = PixelFormats.Bgra32; break;
             }
         }
 
         public byte[] Unpack ()
         {
             m_input.Position = 0x10 + m_info.HeaderSize;
-            int pixel_size = m_info.BPP / 8;
-            int image_size = (int)m_info.Width * (int)m_info.Height * pixel_size;
+            int stride = checked ((int)((m_info.Width * m_info.BPP + 7) / 8));
+            int image_size = checked (stride * m_info.iHeight);
+            if (image_size == 0 || image_size > m_input.Length - m_input.Position)
+                throw new InvalidFormatException();
             var output = m_input.ReadBytes (image_size);
-            if (pixel_size <= 8 && m_info.Colors > 0)
-                Palette = ReadPalette (m_info.Colors);
+            if (m_info.BPP <= 8)
+                Palette = ReadPalette (m_info.Colors, m_info.Alpha);
 
-            if (pixel_size >= 3)
+            if (m_info.BPP == 4)
             {
-                for (int i = 0; i < image_size; i += pixel_size)
+                // TIM2 stores the first pixel in the low nibble. Indexed4 expects it first in the high nibble.
+                for (int i = 0; i < output.Length; ++i)
+                    output[i] = (byte)(output[i] >> 4 | output[i] << 4);
+            }
+            if (m_info.BPP >= 24)
+            {
+                int step = m_info.BPP / 8;
+                for (int i = 0; i < image_size; i += step)
                 {
-                    byte r = output[i];
-                    output[i] = output[i+2];
-                    output[i+2] = r;
+                    (output[i], output[i+2]) = (output[i+2], output[i]);
+                    if (step == 4 && m_info.Alpha != 8)
+                        output[i+3] = m_info.Alpha == 0 ? (byte)255 : (byte)Math.Min (255, output[i+3] * 2);
                 }
             }
             return output;
         }
 
-        BitmapPalette ReadPalette (int color_num)
+        BitmapPalette ReadPalette (int color_num, byte alpha)
         {
-            var source = ImageFormat.ReadColorMap (m_input.AsStream, color_num, PaletteFormat.RgbA);
+            if (color_num != 16 && color_num != 256)
+                throw new InvalidFormatException();
+            var format = alpha == 7 ? PaletteFormat.RgbA7 : alpha == 0 ? PaletteFormat.RgbX : PaletteFormat.RgbA;
+            var source = ImageFormat.ReadColorMap (m_input.AsStream, color_num, format);
+            if (color_num == 16)
+                return new BitmapPalette (source);
             var color_map = new Color[color_num];
 
             int parts = color_num / 32;

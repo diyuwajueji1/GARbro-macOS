@@ -420,3 +420,52 @@ GameRes/Checksum.cs
         misrepresented as being the original software.
     3. This notice may not be removed or altered from any source distribution.
     */
+
+ArcFormats/Enigma/ApultraDecoder.cs
+===================================
+// SPDX-License-Identifier: Zlib
+// Altered C# adaptation of Emmanuel Marty's apultra standalone block decompressor.
+// https://github.com/emmanuel-marty/apultra/blob/8f340057d7402c10da3d9c76c599f9ab83b8a22d/src/expand.c
+// Uses bounded spans, no external dictionary, and forward copies for overlapping matches.
+/*
+ * expand.c - decompressor implementation
+ *
+ * Copyright (C) 2019 Emmanuel Marty
+ *
+ * This software is provided 'as-is', without any express or implied
+ * warranty.  In no event will the authors be held liable for any damages
+ * arising from the use of this software.
+ *
+ * Permission is granted to anyone to use this software for any purpose,
+ * including commercial applications, and to alter it and redistribute it
+ * freely, subject to the following restrictions:
+ *
+ * 1. The origin of this software must not be misrepresented; you must not
+ *    claim that you wrote the original software. If you use this software
+ *    in a product, an acknowledgment in the product documentation would be
+ *    appreciated but is not required.
+ * 2. Altered source versions must be plainly marked as such, and must not be
+ *    misrepresented as being the original software.
+ * 3. This notice may not be removed or altered from any source distribution.
+ */
+
+ArcFormats/Entergram/QuickLZ.cs
+===============================
+// QuickLZ data compression library
+// Copyright (C) 2006-2011 Lasse Mikkel Reinhold
+// lar@quicklz.com
+//
+// QuickLZ can be used for free under the GPL 1, 2 or 3 license (where anything
+// released into public must be open source) or under a commercial license if such
+// has been acquired (see http://www.quicklz.com/order.html). The commercial license
+// does not cover derived or ported versions created by third parties under GPL.
+//
+// Only a subset of the C library has been ported, namely level 1 and 3 not in
+// streaming mode.
+//
+// Version: 1.5.0 final
+
+// SPDX-License-Identifier: GPL-2.0-only
+// Source: https://raw.githubusercontent.com/robottwo/quicklz/29e9d46fe39e052220626f321814545468f1d8b5/csharp/QuickLZ.cs
+// Modified 2026-12-26 for GARbro-macOS: decoder only, bounded block reads,
+// checked lengths and references, no compressor or streaming state.

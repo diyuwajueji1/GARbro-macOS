@@ -399,4 +399,7 @@
   <data name="ODNAudioSampleRate" xml:space="preserve">
     <value>默认音频采样率</value>
   </data>
+  <data name="Tim2AlphaFormat" xml:space="preserve">
+    <value>TIM2 透明通道</value>
+  </data>
 </root>

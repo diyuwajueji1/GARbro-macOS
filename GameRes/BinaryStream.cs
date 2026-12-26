@@ -86,7 +86,7 @@ namespace GameRes
         string ReadCString (int length);
 
         /// <summary>
-        /// Read zero-terminated string from stream in specefied encoding.
+        /// Read zero-terminated string from stream in specified encoding.
         /// Stream is positioned after a zero byte that terminates a string, or at end of stream, whichever
         /// comes first.
         /// </summary>
@@ -130,7 +130,7 @@ namespace GameRes
             m_should_dispose = !leave_open;
             if (!m_source.CanSeek)
             {
-                m_buffer_end = m_source.Read (m_buffer, 0, 4);
+                m_buffer_end = ReadUpTo (m_source, m_buffer, 0, 4);
                 uint signature = LittleEndian.ToUInt32 (m_buffer, 0);
                 m_signature = new Lazy<uint> (() => signature);
             }
@@ -170,6 +170,27 @@ namespace GameRes
             return bin;
         }
 
+        internal int FindEoS (int start, int length, Encoding enc)
+        {
+            int eos_pos = -1;
+            if (enc.IsUtf16())
+            {
+                for (int i = start+1; i < start+length; i += 2)
+                {
+                    if (m_buffer[i-1] == 0 && m_buffer[i] == 0)
+                    {
+                        eos_pos = i - 1;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                eos_pos = Array.IndexOf<byte> (m_buffer, 0, start, length);
+            }
+            return eos_pos;
+        }
+
         uint ReadSignature ()
         {
             if (m_header_size >= 4)
@@ -193,7 +214,7 @@ namespace GameRes
                 if (null == m_header || m_header.Length < size)
                     Array.Resize (ref m_header, (size + 0xF) & ~0xF);
                 Position = m_header_size;
-                m_header_size += Read (m_header, m_header_size, size - m_header_size);
+                m_header_size += ReadUpTo (this, m_header, m_header_size, size - m_header_size);
             }
             if (size > m_header_size)
             {
@@ -202,6 +223,20 @@ namespace GameRes
             }
             Position = size;
             return new CowArray<byte> (m_header, 0, size);
+        }
+
+        // Decompression streams can return a short read before reaching EOF.
+        private static int ReadUpTo (Stream input, byte[] buffer, int offset, int count)
+        {
+            int total = 0;
+            while (total < count)
+            {
+                int read = input.Read (buffer, offset + total, count - total);
+                if (read == 0)
+                    break;
+                total += read;
+            }
+            return total;
         }
 
         private int FillBuffer (int count)
@@ -225,7 +260,7 @@ namespace GameRes
                 m_buffer_pos = 0;
                 m_buffer_end = cached;
             }
-            m_buffer_end += m_source.Read (m_buffer, m_buffer_end, count - cached);
+            m_buffer_end += ReadUpTo (m_source, m_buffer, m_buffer_end, count - cached);
             return Math.Min (count, m_buffer_end - m_buffer_pos);
         }
 
@@ -307,11 +342,10 @@ namespace GameRes
         public string ReadCString (int length, Encoding enc)
         {
             length = FillBuffer (length);
-            int i;
-            for (i = 0; i < length; ++i)
-                if (0 == m_buffer[m_buffer_pos+i])
-                    break;
-            string s = enc.GetString (m_buffer, m_buffer_pos, i);
+            int eos_pos = FindEoS (m_buffer_pos, length, enc);
+            if (-1 == eos_pos)
+                eos_pos = m_buffer_pos+length;
+            string s = enc.GetString (m_buffer, m_buffer_pos, eos_pos-m_buffer_pos);
             m_buffer_pos += length;
             return s;
         }
@@ -352,7 +386,7 @@ namespace GameRes
                 count -= cached;
             }
             if (count > 0)
-                pos += m_source.Read (buffer, pos, count);
+                pos += ReadUpTo (m_source, buffer, pos, count);
             if (pos < buffer.Length)
             {
                 var copy = new byte[pos];

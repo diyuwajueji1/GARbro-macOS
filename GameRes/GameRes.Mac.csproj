@@ -15,6 +15,7 @@
     <ProjectReference Include="..\MacCompat\GameRes.MacCompat.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Net10/Startup.cs" />
     <Compile Include="ArcFile.cs" />
     <Compile Include="ArchiveFormat.cs" />
     <Compile Include="ArcStream.cs" />

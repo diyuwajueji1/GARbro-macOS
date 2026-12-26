@@ -71,6 +71,8 @@ namespace GameRes
         BgrX    = 6,
         RgbA    = 9,
         BgrA    = 10,
+        RgbA7   = 55,
+        BgrA7   = 66,
     }
 
     public class ImageData
@@ -124,7 +126,8 @@ namespace GameRes
         public static ImageData Create (ImageMetaData info, PixelFormat format, BitmapPalette palette,
                                         Array pixel_data)
         {
-            return Create (info, format, palette, pixel_data, (int)info.Width*((format.BitsPerPixel+7)/8));
+            int stride = checked((int)(((long)info.Width * format.BitsPerPixel + 7) / 8));
+            return Create (info, format, palette, pixel_data, stride);
         }
 
         public static ImageData CreateFlipped (ImageMetaData info, PixelFormat format, BitmapPalette palette,
@@ -200,7 +203,7 @@ namespace GameRes
         public static ImageFormat  Tga => s_TgaFormat.Value;
 
         /// <summary>
-        /// Desereialize color map from <paramref name="input"/> stream, consisting of specified number of
+        /// Deserialize color map from <paramref name="input"/> stream, consisting of specified number of
         /// <paramref name="colors"/> stored in specified <paramref name="format"/>.
         /// Default number of colors is 256 and format is 4-byte BGRX (where X is an unsignificant byte).
         /// </summary>
@@ -208,8 +211,7 @@ namespace GameRes
         {
             int bpp = PaletteFormat.Rgb == format || PaletteFormat.Bgr == format ? 3 : 4;
             var palette_data = new byte[bpp * colors];
-            if (palette_data.Length != input.Read (palette_data, 0, palette_data.Length))
-                throw new EndOfStreamException();
+            input.ReadExactly (palette_data, 0, palette_data.Length);
             int src = 0;
             var color_map = new Color[colors];
             Func<int, Color> get_color;
@@ -217,10 +219,14 @@ namespace GameRes
                 get_color = x => Color.FromRgb (palette_data[x+2], palette_data[x+1], palette_data[x]);
             else if (PaletteFormat.BgrA == format)
                 get_color = x => Color.FromArgb (palette_data[x+3], palette_data[x+2], palette_data[x+1], palette_data[x]);
+            else if (PaletteFormat.BgrA7 == format)
+                get_color = x => Color.FromArgb ((byte)Math.Min (255, palette_data[x+3] * 2), palette_data[x+2], palette_data[x+1], palette_data[x]);
             else if (PaletteFormat.RgbA == format)
                 get_color = x => Color.FromArgb (palette_data[x+3], palette_data[x], palette_data[x+1], palette_data[x+2]);
+            else if (PaletteFormat.RgbA7 == format)
+                get_color = x => Color.FromArgb ((byte)Math.Min (255, palette_data[x+3] * 2), palette_data[x], palette_data[x+1], palette_data[x+2]);
             else
-                get_color = x => Color.FromRgb (palette_data[x],   palette_data[x+1], palette_data[x+2]);
+                get_color = x => Color.FromRgb (palette_data[x], palette_data[x+1], palette_data[x+2]);
 
             for (int i = 0; i < colors; ++i)
             {

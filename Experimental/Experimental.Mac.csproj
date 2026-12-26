@@ -48,5 +48,9 @@
     <Compile Include="SakanaGL\ArcSX.cs" />
     <Compile Include="WebP\ImageWEBP.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="CatSystem/ArcIRIS.cs" />
+    <Compile Include="CatSystem/ImageATX.cs" />
+  </ItemGroup>
 
 </Project>

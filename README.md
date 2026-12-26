@@ -26,7 +26,9 @@ Release builds are ad hoc signed and have not been notarized by Apple. macOS may
 
 WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr/local/bin/ffmpeg`. For other installations, set `GARBRO_FFMPEG` to the absolute path of the executable.
 
-The [upstream format list](https://morkt.github.io/GARbro/supported.html) describes the Windows version. On macOS, regression tests cover archive creation and byte-for-byte extraction for XP3, ZIP, RPA, NSA, SAR and YPF. Compatibility may vary by game.
+This branch includes selected formats from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656), including Electron ASAR, HuneX HFA, Entergram PAC, PlayStation TIM and KTX textures. It uses the original GARbro scheme database (v148). Run `garbro-cli formats` to see which handlers your build includes.
+
+The [upstream format list](https://morkt.github.io/GARbro/supported.html) describes the Windows version. On macOS, regression tests cover archive creation and byte-for-byte extraction for XP3, ZIP, RPA, NSA, SAR, YPF and Leaf PAK (LAC and KCAP). Compatibility may vary by game.
 
 ## Browsing archives
 

@@ -432,6 +432,10 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
     "$ROOT_DIR"/MacApp/Sources/GARbroApp/{Models,EngineClient,AppViewModel}.swift \
     "$ROOT_DIR/Tests/PreviewChecks.swift" -o "$CHECK_DIR/PreviewChecks"
 "$CHECK_DIR/PreviewChecks"
+python3 "$ROOT_DIR/Tests/mod_formats.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/spvm.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/entergram.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/evb.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/settings.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/cli_args.py" "${CLI_CMD[@]}"
 RUNNER=""

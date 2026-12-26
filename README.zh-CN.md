@@ -26,7 +26,9 @@ GARbro for macOS 是 [morkt/GARbro](https://github.com/morkt/GARbro) 的非官�
 
 WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmpeg` 和 `/usr/local/bin/ffmpeg`。安装在其他位置时，可通过环境变量 `GARBRO_FFMPEG` 指定可执行文件的绝对路径。
 
-[原版格式列表](https://morkt.github.io/GARbro/supported.html)适用于 Windows 版。macOS 版的回归测试覆盖 XP3、ZIP、RPA、NSA、SAR 和 YPF 六种格式，验证打包后提取的文件与原文件逐字节一致。不同游戏对同一格式的实现可能存在差异。
+当前分支引入了 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 的部分格式支持，包括 Electron ASAR、HuneX HFA、Entergram PAC、PlayStation TIM 和 KTX 纹理。游戏参数库沿用原版的 v148。运行 `garbro-cli formats` 可以查看当前安装版本支持的格式。
+
+[原版格式列表](https://morkt.github.io/GARbro/supported.html)适用于 Windows 版。macOS 版的回归测试覆盖 XP3、ZIP、RPA、NSA、SAR、YPF 和 Leaf PAK（LAC、KCAP），验证打包后提取的文件与原文件逐字节一致。不同游戏对同一格式的实现可能存在差异。
 
 ## 浏览资源包
 

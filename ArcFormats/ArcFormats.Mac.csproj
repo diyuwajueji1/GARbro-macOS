@@ -12,6 +12,9 @@
     <NoWarn>SYSLIB0011;CS0618;CS0649;CS0169;CS0414;CS0162;CS0219</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
+    <PackageReference Include="CommunityToolkit.HighPerformance" Version="8.4.2" />
+    <PackageReference Include="K4os.Compression.LZ4" Version="1.3.10" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <PackageReference Include="NVorbis" Version="0.10.5" />
   </ItemGroup>
@@ -22,6 +25,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="MacWidgets/MacParameterWidgets.cs" />
+    <Compile Include="MacImaging/WebP.cs" />
     <Compile Include="Abel/ArcARC.cs" />
     <Compile Include="Abel/ArcBIN.cs" />
     <Compile Include="Abel/ArcFPK.cs" />
@@ -691,6 +695,7 @@
     <Compile Include="Unity/ArcBIN.cs" />
     <Compile Include="Unity/ArcDSM.cs" />
     <Compile Include="Unity/ArcSpVM.cs" />
+    <Compile Include="Net10/SpVmIndex.cs" />
     <Compile Include="Unity/ArcUnityFS.cs" />
     <Compile Include="Unity/Asset.cs" />
     <Compile Include="Unity/AssetReader.cs" />
@@ -836,6 +841,78 @@
     <Compile Include="Properties/Settings.Designer.cs" />
     <Compile Include="Properties/Settings.cs" />
     <Compile Include="Strings/arcStrings.Designer.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Actgs/ImagePB6.cs" />
+    <Compile Include="AdvRun/ImagePIZ.cs" />
+    <Compile Include="ArcASAR.cs" />
+    <Compile Include="Enigma/ApultraDecoder.cs" />
+    <Compile Include="Enigma/ArcEVB.cs" />
+    <Compile Include="Entergram/ArcPacV1.cs" />
+    <Compile Include="Entergram/QuickLZ.cs" />
+    <Compile Include="Artdink/ImageAGI.cs" />
+    <Compile Include="Artdink/ImageFAC.cs" />
+    <Compile Include="Artdink/ImageTAG.cs" />
+    <Compile Include="Artdink/ImageTEX.cs" />
+    <Compile Include="Artdink/ImageTXF.cs" />
+    <Compile Include="Artdink/Ps2ImageUtil.cs" />
+    <Compile Include="Artemis/ImageIPG.cs" />
+    <Compile Include="Artemis/ImageNekoPNG.cs" />
+    <Compile Include="CatSystem/ArcPidaV1.cs" />
+    <Compile Include="CatSystem/ArcZT.cs" />
+    <Compile Include="Cyberworks/ImageDATA.cs" />
+    <Compile Include="DeepBlue/ArcAC.cs" />
+    <Compile Include="DigitalWorks/ArcPACPS2.cs" />
+    <Compile Include="DigitalWorks/ArcPACsingle.cs" />
+    <Compile Include="DigitalWorks/ImageTM2arc.cs" />
+    <Compile Include="Edoire/ArcARC.cs" />
+    <Compile Include="FC01/ArcSCXA.cs" />
+    <Compile Include="FrontierWorks/ArcPCARC.cs" />
+    <Compile Include="FrontierWorks/ImageEXT.cs" />
+    <Compile Include="GenericVideo.cs" />
+    <Compile Include="Guyzware/ArcDat.cs" />
+    <Compile Include="HuneX/ArcHFA.cs" />
+    <Compile Include="HuneX/ArcMZP.cs" />
+    <Compile Include="HuneX/Decoder.cs" />
+    <Compile Include="Illusion/ImageEMA.cs" />
+    <Compile Include="ImageKTX.cs" />
+    <Compile Include="Kaguya/ArcPL00.cs" />
+    <Compile Include="Kaguya/ArcPL10.cs" />
+    <Compile Include="Kid/ArcP2T.cs" />
+    <Compile Include="Kid/ImageBIP.cs" />
+    <Compile Include="Kid/ImageBIParc.cs" />
+    <Compile Include="Kid/ImageKLZ.cs" />
+    <Compile Include="Kid/ImageLBG.cs" />
+    <Compile Include="Kid/ImageSPC.cs" />
+    <Compile Include="KiriKiri/ArcTLG.cs" />
+    <Compile Include="Kitsunemimi/ArcPAK.cs" />
+    <Compile Include="Leaf/ArcSDAT.cs" />
+    <Compile Include="Leaf/ImageLFB.cs" />
+    <Compile Include="Leaf/LeafCompression.cs" />
+    <Compile Include="MAGES/ArcARC20.cs" />
+    <Compile Include="MAGES/ArcFARC.cs" />
+    <Compile Include="MAGES/ArcGPDA.cs" />
+    <Compile Include="MAGES/ArcGTF.cs" />
+    <Compile Include="MAGES/ArcLoveOnce.cs" />
+    <Compile Include="MAGES/ImageBIN.cs" />
+    <Compile Include="MOONSTONE/ArcPAK.cs" />
+    <Compile Include="Musica/ArcPAK.cs" />
+    <Compile Include="NEKOWORKs/ArcPACK.cs" />
+    <Compile Include="NekoNovel/ArcNKPACK.cs" />
+    <Compile Include="NipponIchi/ArcCASN.cs" />
+    <Compile Include="NipponIchi/ArcPSFS.cs" />
+    <Compile Include="NipponIchi/ImageNMT.cs" />
+    <Compile Include="Ps1/ImageTIM.cs" />
+    <Compile Include="Psp/ArcGim.cs" />
+    <Compile Include="QoiCodec.cs" />
+    <Compile Include="RealLive/ArcPCK.cs" />
+    <Compile Include="Sas5/ArcGAR.cs" />
+    <Compile Include="Scoop/ArcAPG.cs" />
+    <Compile Include="Silky/ImageMMO.cs" />
+    <Compile Include="Sviu/ArcKLZ.cs" />
+    <Compile Include="Sviu/ImageKBP.cs" />
+    <Compile Include="Sviu/VideoMOV.cs" />
+    <Compile Include="YuRis/ImageYDG.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Abogado/keytable.dat" LogicalName="GameRes.Formats.Abogado.keytable.dat" />

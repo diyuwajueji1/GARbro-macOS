@@ -31,12 +31,12 @@ if __name__ == "__main__":
             assert original[name]["valueType"] == "Encoding" and original[name]["value"].isdigit()
         assert original["JPEGQuality"]["min"] == 1 and original["JPEGQuality"]["max"] == 100
         changes = {"JPEGQuality": "83", "ZIPEncodingCP": "936", "BMPEnableExtensions": "False",
-                   "ODNAudioSampleRate": "22050"}
+                   "ODNAudioSampleRate": "22050", "TIM2AlphaFormat": "PS2"}
         for key, value in changes.items():
             assert settings("set", key, value)["updated"]
         for key, value in [("JPEGQuality", "0"), ("JPEGQuality", "101"), ("JPEGQuality", ""),
                            ("ZIPEncodingCP", "0"), ("ZIPEncodingCP", "123456"),
-                           ("ODNAudioSampleRate", "10000"), ("BMPEnableExtensions", "maybe")]:
+                           ("ODNAudioSampleRate", "10000"), ("TIM2AlphaFormat", "bad"), ("BMPEnableExtensions", "maybe")]:
             settings("set", key, value, valid=False)
 
         # Each CLI invocation is a fresh process. Only explicitly changed fields should survive.

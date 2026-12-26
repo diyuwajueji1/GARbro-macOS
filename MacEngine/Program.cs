@@ -11,7 +11,6 @@ namespace GARbro.MacEngine
     {
         public static int Main(string[] args)
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 

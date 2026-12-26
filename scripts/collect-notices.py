@@ -30,6 +30,10 @@ for identifier, metadata in libraries.items():
         copy_notice(runtime, version, "THIRD-PARTY-NOTICES.TXT")
     elif name.startswith("System."):
         copy_notice(name, version, "THIRD-PARTY-NOTICES.TXT")
+    elif name == "CommunityToolkit.HighPerformance":
+        copy_notice(name, version, "ThirdPartyNotices.txt")
+        if not (dest / (name + ".txt")).is_file():
+            raise FileNotFoundError(f"Missing MIT license for {identifier}")
     elif name == "NVorbis":
         copy_notice(name, version, "LICENSE")
     elif metadata["type"] == "package" and not (dest / (name + ".txt")).is_file():

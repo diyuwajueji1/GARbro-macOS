@@ -501,4 +501,7 @@ Choose encryption scheme or enter a passphrase.</comment>
   <data name="ODNAudioSampleRate" xml:space="preserve">
     <value>Default audio sampling rate</value>
   </data>
+  <data name="Tim2AlphaFormat" xml:space="preserve">
+    <value>TIM2 のアルファチャンネル</value>
+  </data>
 </root>

@@ -889,5 +889,11 @@ namespace GameRes.Formats.Strings {
                 return ResourceManager.GetString("ZIPEncryptedNotice", resourceCulture);
             }
         }
+
+        public static string Tim2AlphaFormat {
+            get {
+                return ResourceManager.GetString("Tim2AlphaFormat", resourceCulture);
+            }
+        }
     }
 }

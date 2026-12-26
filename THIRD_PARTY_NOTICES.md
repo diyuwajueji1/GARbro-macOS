@@ -11,12 +11,18 @@ Because upstream `morkt/GARbro` compiles source files explicitly licensed under 
   - Original repository license: MIT License (preserved verbatim in [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT))
   - URL: <https://github.com/morkt/GARbro>
 
+- [nanami5270/GARbro-Mod at `e5de6d7c`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656), also published by [crskycode/GARbro](https://github.com/crskycode/GARbro/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). Selected archive readers, writers, image codecs and supporting routines retain their upstream notices. The repository's [MIT license](https://github.com/nanami5270/GARbro-Mod/blob/e5de6d7ce057dae3ad81eacb11824d8df3144656/LICENSE) is reproduced in [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT).
+- [crskycode/GARbro .NET 10 migration at `5a802fcd`](https://github.com/crskycode/GARbro/tree/5a802fcd16cc418e750031b8decaa5c743e8886e). Code page initialization and the Unity SpVM index reader use this revision. The macOS build retains its own scheme database reader.
+
 ## Upstream Third-Party Source Components
 
 The following third-party components exist inside the upstream GARbro source tree and retain their original file-level notices:
 
 | Path | License | Attribution / Notes |
 | --- | --- | --- |
+| `ArcFormats/Kid/ImageKLZ.cs` | MIT | Adapted from [PS2-Visual-Novel-Tool](https://github.com/punk7890/PS2-Visual-Novel-Tool/tree/ac5602fbf13d15ce1bfaa27dc2263373cfebc0e5), [© 2024 punk7890](LICENSES/punk7890.txt). |
+| `ArcFormats/Enigma/ApultraDecoder.cs` | Zlib | C# adaptation of [apultra expand.c](https://github.com/emmanuel-marty/apultra/blob/8f340057d7402c10da3d9c76c599f9ab83b8a22d/src/expand.c), © 2019 Emmanuel Marty. Supports independent blocks in standalone EVB files. |
+| `ArcFormats/Entergram/QuickLZ.cs` | GPL-2.0-only (chosen from GPL versions 1, 2 and 3) | Adapted from [QuickLZ 1.5.0 for C#](https://github.com/robottwo/quicklz/blob/29e9d46fe39e052220626f321814545468f1d8b5/csharp/QuickLZ.cs), © 2006–2011 Lasse Mikkel Reinhold. Non-streaming levels 1 and 3. |
 | `ArcFormats/Blowfish.cs` | **GPL-2.0-only** | Copyright (c) 2007 Novell, Inc. (Author: Russ Young; based on Bruce Schneier's Blowfish algorithm). Triggers `GPL-2.0-only` for the combined work. |
 | `ArcFormats/KogadoCocotte.cs` | **GPL-2.0** | Original code by juicy.gt (`あんたいとるどどきゅめんと`), C# port by mørkt. |
 | `ArcFormats/Camellia.cs` | BSD-2-Clause | Copyright (c) 2006 NTT (Nippon Telegraph and Telephone Corporation). |
@@ -48,6 +54,9 @@ The app includes license texts in `Contents/Resources/engine/Licenses`. The CLI 
 | --- | --- | --- |
 | `.NET 10` Runtime & BCL (`System.ComponentModel.Composition`, `System.Configuration.ConfigurationManager`, `System.Text.Encoding.CodePages`, `System.Formats.Nrbf`, `System.Drawing.Primitives`) | MIT | Core runtime, MEF plugin composition, CP932/CP936/CP950 codepages, safe NRBF reading |
 | `ICSharpCode.SharpZipLib` | MIT | ZIP, ZLib, BZip2, Deflate archive/stream compression |
+| [BCnEncoder.Net](LICENSES/BCnEncoder.Net.txt) (2.3.0) | MIT | KTX texture decoding |
+| [CommunityToolkit.HighPerformance](LICENSES/CommunityToolkit.HighPerformance.txt) (8.4.2) | MIT | Binary data access and texture decoding |
+| [K4os.Compression.LZ4](LICENSES/K4os.Compression.LZ4.txt) (1.3.10) | MIT | LZ4 decompression, based on Yann Collet's [LZ4](LICENSES/Upstream-components.txt) |
 | `NVorbis` | MIT | Ogg Vorbis audio decoding |
 | `OggVorbisEncoder` (1.2.2) | MIT | Ogg Vorbis audio encoding, © 2016 Steve Lillis |
 | `NAudio.Core` | MIT | Cross-platform WAV/AIFF header & stream parsing |

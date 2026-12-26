@@ -293,4 +293,20 @@
     <Compile Include="YellowCap/ImageGEF.cs" />
     <Compile Include="YellowCap/ImageGGF.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Artifact/ArcMOO.cs" />
+    <Compile Include="Duke/ArcDAT.cs" />
+    <Compile Include="Giga/ArcBBWAV.cs" />
+    <Compile Include="Mink/ArcBINZ.cs" />
+    <Compile Include="NAUTS/ArcDPK.cs" />
+    <Compile Include="NAUTS/ArcMSP.cs" />
+    <Compile Include="NAUTS/ArcTTP.cs" />
+    <Compile Include="NxLib/ImageDCG.cs" />
+    <Compile Include="Peach/ArcNIJI.cs" />
+    <Compile Include="PenguinWorks/ArcDAT.cs" />
+    <Compile Include="PenguinWorks/ImagePXL.cs" />
+    <Compile Include="Rave/ImageRCG.cs" />
+    <Compile Include="Ruri/ArcKBM.cs" />
+    <Compile Include="Ruri/ImageKBM.cs" />
+  </ItemGroup>
 </Project>

@@ -935,6 +935,8 @@
     <EmbeddedResource Include="Strings/arcStrings.ru-RU.resx" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="Resources/Formats.dat" Link="GameData/Formats.dat" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Upstream databases can share a revision. Compare the bytes even if the old copy is newer. -->
+    <Content Include="Resources/Formats.dat" Link="GameData/Formats.dat"
+             CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" />
   </ItemGroup>
 </Project>

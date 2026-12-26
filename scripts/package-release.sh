@@ -88,6 +88,12 @@ CLI="$STAGING/unpacked/$CLI_STEM/garbro-cli"
 codesign --verify --deep --strict "$APP"
 codesign --verify --strict "$CLI"
 cmp "$APP/Contents/MacOS/garbro-cli" "$CLI"
+if [[ "$SAFE_VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    test "$("$CLI" --version)" = "garbro-cli ${SAFE_VER#v}"
+    test "$("$APP/Contents/MacOS/garbro-cli" --version)" = "garbro-cli ${SAFE_VER#v}"
+fi
+cmp "$ROOT_DIR/ArcFormats/Resources/Formats.dat" "$APP/Contents/Resources/engine/GameData/Formats.dat"
+cmp "$ROOT_DIR/ArcFormats/Resources/Formats.dat" "$(dirname "$CLI")/GameData/Formats.dat"
 (
     cd "$STAGING"
     env -i PATH=/usr/bin:/bin "$APP/Contents/MacOS/garbro-cli" status --json > app.json
@@ -95,7 +101,7 @@ cmp "$APP/Contents/MacOS/garbro-cli" "$CLI"
     cmp app.json cli.json
     python3 -c 'import json, sys
 status = json.load(sys.stdin)
-if not status["schemeLoaded"] or not status["archiveFormats"]:
+if not status["schemeLoaded"] or status.get("schemeSource") != "GARbro-Mod" or not status["archiveFormats"]:
     sys.exit("Packaged engine failed to load Formats.dat or archive handlers")' < app.json
 )
 hdiutil detach "$MOUNT" >/dev/null

@@ -24,6 +24,11 @@ namespace GARbro.MacEngine
         public int WritableArchiveFormats { get; set; }
         public int WritableImageFormats { get; set; }
         public int SchemeVersion { get; set; }
+        public string SchemeSource { get; set; }
+        public int GameFileCount { get; set; }
+        public int AppliedSchemeCount { get; set; }
+        public string[] SkippedSchemeTags { get; set; }
+        public int SkippedOptionCount { get; set; }
         public bool SchemeLoaded { get; set; }
         public string SchemeError { get; set; }
         public string[] ImageIOReadTypes { get; set; }
@@ -96,6 +101,7 @@ namespace GARbro.MacEngine
 
     public sealed class FormatInfoDto
     {
+        public string Implementation { get; set; }
         public string Tag { get; set; }
         public string Description { get; set; }
         public string Type { get; set; }
@@ -164,6 +170,7 @@ namespace GARbro.MacEngine
 
             bool schemeLoaded = false;
             string schemeErr = null;
+            string schemeSource = null;
             string schemeFile = Path.Combine(catalog.DataDirectory, "Formats.dat");
             if (!File.Exists(schemeFile))
                 schemeFile = Path.Combine(AppContext.BaseDirectory, "GameData", "Formats.dat");
@@ -175,7 +182,18 @@ namespace GARbro.MacEngine
                 try
                 {
                     using var fs = File.OpenRead(schemeFile);
+                    // The original file and GARbro-Mod both report revision 148.
+                    var digest = Convert.ToHexString(SHA256.HashData(fs));
+                    fs.Position = 0;
                     catalog.DeserializeScheme(fs);
+                    if (catalog.CurrentSchemeVersion <= 0)
+                        throw new FormatException("Invalid Formats.dat revision.");
+                    schemeSource = digest switch
+                    {
+                        "2F02DE85781FC0F6457BFD120E3D203BCB91A0C457A6240B80CD6453D6904ABF" => "GARbro-Mod",
+                        "54039FDE222592C911536B0BD3F4D931BD580C66AFD96EAEFECE34EA872F2982" => "GARbro",
+                        _ => "Formats.dat"
+                    };
                     schemeLoaded = true;
                 }
                 catch (Exception ex)
@@ -197,6 +215,11 @@ namespace GARbro.MacEngine
                 WritableArchiveFormats = catalog.ArcFormats.Count(f => f.CanWrite),
                 WritableImageFormats = catalog.ImageFormats.Count(f => f.CanWrite),
                 SchemeVersion = catalog.CurrentSchemeVersion,
+                SchemeSource = schemeSource,
+                GameFileCount = catalog.GameFileCount,
+                AppliedSchemeCount = catalog.AppliedSchemeCount,
+                SkippedSchemeTags = catalog.SkippedSchemeTags,
+                SkippedOptionCount = catalog.SkippedOptionCount,
                 SchemeLoaded = schemeLoaded,
                 SchemeError = schemeErr,
                 ImageIOReadTypes = ImageIOBridge.SupportedReadTypes.OrderBy(x => x).ToArray(),
@@ -263,6 +286,7 @@ namespace GARbro.MacEngine
             }
             return list.Select(f => new FormatInfoDto
             {
+                Implementation = f.GetType().FullName,
                 Tag = f.Tag,
                 Description = f.Description,
                 Type = f.Type,
@@ -679,7 +703,7 @@ namespace GARbro.MacEngine
             return slash >= 0 ? norm.Substring(slash + 1) : norm;
         }
 
-        private static string GuessType(string name)
+        internal static string GuessType(string name)
         {
             string ext = Path.GetExtension(name.Replace('\\', '/')).TrimStart('.').ToLowerInvariant();
             if (ext is "txt" or "ks" or "tjs" or "scn" or "ini" or "json" or "xml" or "lua" or "py" or "csv" or "asd" or "cfg" or "log" or "md" or "yaml" or "yml")

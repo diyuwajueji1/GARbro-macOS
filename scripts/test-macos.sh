@@ -350,6 +350,16 @@ try:
 
     ready = json.loads(proc.stdout.readline())
     assert ready["type"] == "ready" and ready["status"]["schemeLoaded"] is True
+    status = ready["status"]
+    assert (status["schemeSource"], status["schemeVersion"]) == ("GARbro-Mod", 148), status
+    assert status["gameFileCount"] == 1235, status
+    assert status["appliedSchemeCount"] >= 72, status
+    assert status["appliedSchemeCount"] + len(status["skippedSchemeTags"]) == 78, status
+    assert set(status["skippedSchemeTags"]) <= {
+        "ARC/Cyberworks/2", "DATA/Csystem", "DXA8", "FCD", "FPD", "PCK/SCENE"
+    }, status
+    assert 0 <= status["skippedOptionCount"] <= 39, status
+    print("  [PASS] Mod database identity, game filename mappings and plugin coverage")
 
     nav1 = rpc("1", "navigate", {"path": nested_xp3})
     assert nav1["isVirtual"] is True and len(nav1["entries"]) == 1
@@ -403,7 +413,7 @@ if [[ -d "$APP_BUNDLE" ]]; then
     test -f "$APP_BUNDLE/Contents/Resources/LICENSE-UPSTREAM-MIT"
     test -f "$APP_BUNDLE/Contents/Resources/THIRD_PARTY_NOTICES.md"
     test -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-    test -f "$APP_BUNDLE/Contents/Resources/engine/GameData/Formats.dat"
+    cmp "$ROOT_DIR/ArcFormats/Resources/Formats.dat" "$APP_BUNDLE/Contents/Resources/engine/GameData/Formats.dat"
     NOTICES="$APP_BUNDLE/Contents/Resources/engine/Licenses"
     test -s "$NOTICES/Upstream-components.txt"
     test -s "$NOTICES/OggVorbisEncoder.txt"
@@ -437,6 +447,8 @@ python3 "$ROOT_DIR/Tests/spvm.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/entergram.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/evb.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/settings.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/archive_search.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/compatibility.py" -- "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/cli_args.py" "${CLI_CMD[@]}"
 RUNNER=""
 if [[ "${#CLI_CMD[@]}" -eq 1 ]]; then

@@ -72,6 +72,10 @@ namespace GameRes
         }
 
         public int CurrentSchemeVersion { get; private set; }
+        public int GameFileCount => m_game_map.Count;
+        public int AppliedSchemeCount { get; private set; }
+        public string[] SkippedSchemeTags { get; private set; } = Array.Empty<string>();
+        public int SkippedOptionCount { get; private set; }
         public string          SchemeID { get { return "GARbroDB"; } }
         public string  AssemblyLocation { get; private set; }
         public string     DataDirectory { get { return m_gamedata_dir.Value; } }
@@ -344,18 +348,33 @@ namespace GameRes
                 if (null == db)
                     throw new FormatException ("Failed to decode scheme database payload.");
 
-                if (db.SchemeMap != null)
+                if (db.Version != version || db.SchemeMap == null || db.GameMap == null)
+                    throw new FormatException ("Inconsistent scheme database header or missing maps.");
+
+                // The Mod database also describes plugins absent from this build. Preserve
+                // their top-level tags for diagnostics, but never offer unusable choices.
+                int skippedOptions = 0;
+                foreach (var (map, key) in deserializer.UnresolvedDictionaryValues)
                 {
-                    foreach (var format in Formats)
+                    if (ReferenceEquals (map, db.SchemeMap) || map[key] != null)
+                        continue;
+                    map.Remove (key);
+                    ++skippedOptions;
+                }
+                var unused = new HashSet<string> (db.SchemeMap.Keys, StringComparer.Ordinal);
+                foreach (var format in Formats)
+                {
+                    if (db.SchemeMap.TryGetValue (format.Tag, out var scheme) && scheme != null)
                     {
-                        ResourceScheme scheme;
-                        if (db.SchemeMap.TryGetValue (format.Tag, out scheme) && scheme != null)
-                            format.Scheme = scheme;
+                        format.Scheme = scheme;
+                        unused.Remove (format.Tag);
                     }
                 }
+                AppliedSchemeCount = db.SchemeMap.Count - unused.Count;
+                SkippedSchemeTags = unused.OrderBy (t => t, StringComparer.Ordinal).ToArray();
+                SkippedOptionCount = skippedOptions;
                 CurrentSchemeVersion = db.Version;
-                if (db.GameMap != null)
-                    m_game_map = db.GameMap;
+                m_game_map = db.GameMap;
             }
         }
 

@@ -8,7 +8,7 @@ GARbro for macOS 是 [morkt/GARbro](https://github.com/morkt/GARbro) 的非官�
 
 支持搭载 Apple 芯片（arm64）且运行 macOS 14 或更高版本的 Mac。[自动化测试](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml)在 macOS 15 上运行，macOS 14 尚未实测。
 
-[发布页](https://github.com/diyuwajueji1/GARbro-macOS/releases)提供两种安装包，均已包含 .NET 运行时。
+[v1.1.0 下载页](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0)提供两种安装包，均已包含 .NET 运行时。
 
 | 文件 | 安装方式 |
 | --- | --- |
@@ -28,7 +28,7 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 
 ## 格式支持
 
-与 [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.0.0) 相比，`main` 分支从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了 52 个资源包处理器和 36 个图像解码器。可以从 [GitHub Actions](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml) 下载 `main` 分支的构建产物。两个版本都沿用原版 v148 游戏参数库。
+1.1.0 从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了 52 个资源包处理器和 36 个图像解码器。macOS 版现有 649 个资源包处理器，其中 21 个支持创建资源包。
 
 | 格式 | macOS 版支持情况 |
 | --- | --- |
@@ -36,6 +36,8 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 | Entergram PAC、独立 EVB 文件 | 可浏览和提取。PAC 支持非流式 QuickLZ 1 级和 3 级压缩。 |
 | Leaf PAK | 可读取和创建 `PAK/LAC`、`PAK/KCAP`。两种格式都只保留文件名，不保留目录层级。 |
 | PlayStation TIM、KTX、YU-RIS YDG | 可预览和转换。PS2 的 TIM2 图片可以在“格式与设置”中调整透明通道。 |
+
+本版使用 [GARbro-Mod 的 `Formats.dat`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources)，包含 1,235 条游戏文件名映射。macOS 版可加载 78 组格式配置中的 72 组，另有 39 个依赖未移植插件的选项会自动隐藏。原版和 Mod 版参数库都标为 v148，可在“格式与设置”中查看来源，也可运行 `garbro-cli status` 查看加载情况。
 
 运行 `garbro-cli formats` 可查看当前安装版本的完整列表。[原版格式列表](https://morkt.github.io/GARbro/supported.html)适用于 Windows 版。不同游戏即使使用同一扩展名，资源包结构也可能不同。
 
@@ -51,12 +53,15 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 | 返回 / 前进 | ⌘[ 或退格键 / ⌘] |
 | 在列表中选择下一项 | 空格 |
 | 按名称筛选 | ⌥⌘F |
+| 跨包搜索 | ⇧⌘F |
 | 按通配符追加选择，如 `*.png` | + 或 ⇧⌘M |
 | 创建资源包 | F3 或 ⇧⌘N |
 | 提取 | F4 或 ⌘E |
 | 刷新 | F5 或 ⌘R |
 | 转换所选文件 | F6 或 ⇧⌘K |
 | 显示或隐藏预览 | ⌥⌘P |
+
+在“编辑”菜单中选择“跨包搜索”，选好游戏目录后，切换到“通配符”并输入 `*.ks` 就能查找各资源包中的 KS 脚本。也可以按关键词、正则表达式或文件类型搜索。双击结果会打开对应资源包并选中文件。搜索只读取当前目录和子目录中已识别资源包的索引，不搜索文件正文，也不会继续打开包内嵌套的资源包。
 
 “按通配符选择”会列出当前列表中的扩展名。选好模式后，匹配的文件会追加到已有选择中。
 
@@ -71,11 +76,13 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 ```sh
 cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
+"$cli" --version
 "$cli" status
 "$cli" formats
 "$cli" settings
 "$cli" formats --type archive --writable
 "$cli" list game.zip --json
+"$cli" search ./game --mode glob --query '*.ks' --json
 "$cli" extract game.zip -o scripts --filter '*.ks'
 "$cli" convert music.wav -o music.ogg
 "$cli" create output.zip --format ZIP ./assets
@@ -89,6 +96,12 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 通过 `--server` 使用 JSON-RPC 时，`extract` 请求须包含当前目录列表返回的 `sessionId`。省略 `entries` 表示提取整个目录，传入空数组表示不提取任何文件。对于带有 `selectionKey` 的条目，预览、打开和提取时请用该值代替 `name`。刷新后需重新获取列表中的标识。
 
+## 本地 MCP 服务
+
+在支持 stdio 的客户端中，将启动命令设为应用内的 `garbro-cli`，参数为 `--mcp --root /游戏目录`。默认可以查询格式、扫描目录、查看资源包和搜索文件。需要提取文件时，再用 `--output /导出目录` 指定一个已有的独立目录。每次提取都会创建新文件。
+
+[客户端配置与工具示例](docs/search-and-mcp.md#connect-an-mcp-client)
+
 ## 构建与测试
 
 构建需要 Xcode 命令行工具、Swift 5.10 或更高版本、Python 3 和 .NET 10 SDK。构建脚本优先使用仓库内的 `.dotnet/dotnet`，随后查找 `PATH` 中的 `dotnet`。也可通过 `DOTNET_BIN` 指定可执行文件路径。
@@ -101,7 +114,7 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 构建产物为 `dist/GARbro.app` 和 `dist/engine/garbro-cli`。打包脚本会挂载 DMG、解压命令行工具，校验签名并运行两个包中的引擎。通过后，发行包和 SHA-256 校验文件写入 `dist/release/`。
 
-[回归测试](Tests/)使用合成样本，逐字节比对 XP3、ZIP、RPA、NSA、SAR、YPF 和两种 Leaf PAK 资源包打包前后的文件内容，并逐像素检查 TIM、TIM2、KTX 和 YDG 的解码结果。
+[回归测试](Tests/)使用合成样本，逐字节比对 XP3、ZIP、RPA、NSA、SAR、YPF 和两种 Leaf PAK 资源包打包前后的文件内容，并逐像素检查 TIM、TIM2、KTX 和 YDG 的解码结果。[兼容性测试](docs/search-and-mcp.md#compatibility-checks)还可将提取结果与 Windows 版 GARbro 导出的原始文件逐一对照。
 
 macOS 版源码位于 [MacApp](MacApp/) 和 [MacEngine](MacEngine/)。[原版图形界面](GUI/)和 `GARbro.sln` 用于 Windows 版构建。
 

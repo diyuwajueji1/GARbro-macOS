@@ -25,6 +25,9 @@ ENGINE_PROJ="$ROOT_DIR/MacEngine/GARbro.MacEngine.csproj"
 OUT_DIR="$ROOT_DIR/dist/engine"
 
 EXTRA_FLAGS=()
+if [[ -n "${APP_VERSION:-}" ]]; then
+    EXTRA_FLAGS+=("-p:Version=${APP_VERSION#v}")
+fi
 if [[ "${NO_RESTORE:-0}" == "1" ]]; then
     EXTRA_FLAGS+=(--no-restore)
 fi

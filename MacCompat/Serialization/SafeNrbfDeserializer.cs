@@ -23,6 +23,8 @@ namespace GameRes.MacCompat.Serialization
         private readonly Dictionary<string, Type> m_typeCache = new Dictionary<string, Type>(StringComparer.Ordinal);
         private readonly Dictionary<SerializationRecordId, object> m_instances = new Dictionary<SerializationRecordId, object>();
         private readonly List<object> m_deserializedObjects = new List<object>();
+        private readonly List<(IDictionary Dictionary, object Key)> m_unresolvedValues = new();
+        public IReadOnlyList<(IDictionary Dictionary, object Key)> UnresolvedDictionaryValues => m_unresolvedValues;
 
         private static readonly HashSet<string> AllowedSystemTypes = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -239,9 +241,13 @@ namespace GameRes.MacCompat.Serialization
                             if (item is ClassRecord kvpCls)
                             {
                                 object k = UnwrapValue(kvpCls.GetRawValue("key"), args[0]);
-                                object v = UnwrapValue(kvpCls.GetRawValue("value"), args[1]);
-                                if (k != null)
-                                    dict[k] = v;
+                                if (k == null) continue;
+                                object raw = kvpCls.GetRawValue("value");
+                                object v = UnwrapValue(raw, args[1]);
+                                // A missing plugin class is different from an intentionally serialized null.
+                                if (raw is ClassRecord && v == null)
+                                    m_unresolvedValues.Add((dict, k));
+                                dict[k] = v;
                             }
                         }
                     }

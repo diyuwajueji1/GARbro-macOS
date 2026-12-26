@@ -58,12 +58,13 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     private var backHistory: [BrowserPosition] = []
     private var forwardHistory: [BrowserPosition] = []
     private(set) var navigating = false
+    var showingArchiveSearch = false
     var showingMaskSheet = false
     var editLocation = false
     var focusFilter = false
     private var createdArchive: URL?
     var hasSheet: Bool {
-        showingMaskSheet || showingExtractSheet || showingConvertSheet ||
+        showingArchiveSearch || showingMaskSheet || showingExtractSheet || showingConvertSheet ||
         showingCreateArchiveSheet || showingFormatsSheet || activeParameterPrompt != nil
     }
     var canBrowse: Bool { isEngineReady && !navigating && activeOpId == nil && !hasSheet }
@@ -187,7 +188,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
             let status = try await client.start()
             engineStatus = status
             isEngineReady = true
-            statusMessage = "Loaded \(status.totalFormats) formats (Formats.dat v\(status.schemeVersion))"
+            statusMessage = "Loaded \(status.totalFormats) formats · \(status.databaseLabel)"
 
             // Load writable archive list in background for Create Archive sheet
             Task { await refreshFormats() }
@@ -456,6 +457,35 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         if await navigate("navigate", ["path": path], history: recordHistory ? .visit : .none), recordRecent {
             addRecent(path)
         }
+    }
+
+    func revealSearchHit(_ hit: ArchiveSearchHit, in archive: String) async {
+        let url = URL(fileURLWithPath: archive)
+        guard let attrs = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isSymbolicLinkKey]),
+              attrs.isSymbolicLink == false, let date = attrs.contentModificationDate,
+              abs(date.timeIntervalSince1970 * 1000 - Double(hit.modifiedUnixMs)) < 1.01 else {
+            errorBanner = localized("The archive changed. Search again.")
+            return
+        }
+        guard await navigate("navigate", ["path": archive]) else { return }
+        addRecent(archive)
+        func matchingEntry() -> EntryItem? {
+            listing?.entries.first {
+                !$0.isDirectory && $0.name == hit.name && $0.offset == hit.offset && $0.size == hit.size
+            }
+        }
+        // Flat archives can store separators as part of a name. Prefer a root
+        // match before restoring the virtual folder in hierarchical formats.
+        let path = hit.name.replacingOccurrences(of: "\\", with: "/")
+        let folder = (path as NSString).deletingLastPathComponent
+        if matchingEntry() == nil && !folder.isEmpty {
+            guard await navigate("restore", ["location": [archive, folder]], history: .none) else { return }
+        }
+        guard let item = matchingEntry() else {
+            errorBanner = localized("The archive changed. Search again.")
+            return
+        }
+        selectedEntryIDs = [item.id]
     }
 
     func enterEntry(_ entry: EntryItem) async {

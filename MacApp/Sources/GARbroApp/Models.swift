@@ -22,10 +22,17 @@ struct EngineStatus: Codable, Sendable {
     let writableArchiveFormats: Int
     let writableImageFormats: Int
     let schemeVersion: Int
+    let schemeSource: String?
     let schemeLoaded: Bool
     let schemeError: String?
     let imageIOReadTypes: [String]?
     let imageIOWriteTypes: [String]?
+
+    var databaseLabel: String {
+        guard schemeLoaded else { return localized("Formats.dat unavailable") }
+        let name = "Formats.dat v\(schemeVersion)"
+        return schemeSource == "GARbro-Mod" ? "\(name) (GARbro-Mod)" : name
+    }
 
     var totalFormats: Int {
         archiveFormats + imageFormats + audioFormats + scriptFormats
@@ -289,4 +296,20 @@ enum TextEncodingOption: String, CaseIterable, Identifiable {
         case .latin1: return "Windows-1252"
         }
     }
+}
+
+struct ArchiveSearchHit: Decodable, Identifiable, Sendable {
+    let archive, format, name, type: String
+    let modifiedUnixMs: Int64
+    let index: Int
+    let offset: Int64
+    let size: UInt32
+    var id: String { "\(index):\(archive)" }
+}
+
+struct ArchiveSearchResult: Decodable, Sendable {
+    let matches: [ArchiveSearchHit]
+    let opened, skipped: Int
+    let skippedExamples: [String]
+    let truncated: Bool
 }

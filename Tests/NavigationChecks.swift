@@ -209,6 +209,27 @@ struct NavigationChecks {
         vm.showingExtractSheet = false
         await vm.goUp()
         try check(vm.primarySelectedEntry?.displayName == "created.zip", "Reselect archive after going up")
+        await vm.openPath(root + "/A/box.zip", recordRecent: false)
+        try await enter("images")
+        guard let row = vm.listing?.entries.first(where: { $0.displayName == "a.txt" }) else {
+            throw NSError(domain: "Missing search fixture", code: 1)
+        }
+        let archiveURL = URL(fileURLWithPath: root + "/A/box.zip")
+        let date = try archiveURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate!
+        let hit = ArchiveSearchHit(archive: "A/box.zip", format: "ZIP", name: row.name, type: row.type,
+                                   modifiedUnixMs: Int64(date.timeIntervalSince1970 * 1000),
+                                   index: 1, offset: row.offset, size: row.size)
+        await vm.openPath(root, recordRecent: false)
+        vm.searchText = "book"
+        await vm.revealSearchHit(hit, in: root + "/A/box.zip")
+        try check(vm.listing?.location == images && vm.primarySelectedEntry?.id == row.id && vm.canExtract,
+                  "Search result opens the archive folder and selects its entry")
+        await vm.goBack()
+        try check(vm.listing?.location == [root] && vm.searchText == "book", "Search preserves browser history")
+        try FileManager.default.setAttributes([.modificationDate: date.addingTimeInterval(5)], ofItemAtPath: archiveURL.path)
+        await vm.revealSearchHit(hit, in: archiveURL.path)
+        try check(vm.listing?.location == [root] && vm.errorBanner != nil && vm.searchText == "book",
+                  "Stale search results leave the current folder and filter unchanged")
         print("  [PASS] Swift navigation, history, script preview, conversion and failed-open recovery")
     }
 }

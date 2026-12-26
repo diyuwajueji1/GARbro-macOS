@@ -695,7 +695,7 @@ struct FormatCatalogSheet: View {
                 Text("Formats & Engine Settings").font(.title3.weight(.semibold))
                 Spacer()
                 if let s = vm.engineStatus {
-                    Text("\(s.totalFormats) handlers · Formats.dat v\(s.schemeVersion)")
+                    Text("\(s.totalFormats) handlers · \(s.databaseLabel)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

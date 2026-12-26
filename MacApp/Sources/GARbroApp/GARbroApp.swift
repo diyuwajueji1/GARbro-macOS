@@ -97,6 +97,9 @@ struct GARbroMacApp: App {
                 Button("Filter by Name") { vm.focusFilter.toggle() }
                     .keyboardShortcut("f", modifiers: [.command, .option])
                     .disabled(!vm.canBrowse)
+                Button("Search Archives…") { vm.showingArchiveSearch = true }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(!vm.canBrowse)
                 Button("Select by Mask…") { vm.showingMaskSheet = true }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
                     .disabled(!vm.canBrowse)

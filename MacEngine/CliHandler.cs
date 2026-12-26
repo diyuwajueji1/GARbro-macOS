@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using GameRes;
 
 namespace GARbro.MacEngine
@@ -46,6 +47,7 @@ namespace GARbro.MacEngine
                 using var engine = new EngineCore();
                 return cmd switch
                 {
+                    "search" => RunSearch(engine, rest),
                     "status" => RunStatus(engine, rest),
                     "formats" => RunFormats(engine, rest),
                     "list" or "ls" => RunList(engine, rest),
@@ -86,7 +88,16 @@ namespace GARbro.MacEngine
             Console.WriteLine($"  Image formats   : {s.ImageFormats} ({s.WritableImageFormats} writable)");
             Console.WriteLine($"  Audio formats   : {s.AudioFormats}");
             Console.WriteLine($"  Script formats  : {s.ScriptFormats}");
-            Console.WriteLine($"  Scheme DB       : {(s.SchemeLoaded ? $"loaded (v{s.SchemeVersion})" : $"not loaded ({s.SchemeError})")}");
+            if (s.SchemeLoaded)
+            {
+                Console.WriteLine($"  Scheme DB       : {s.SchemeSource} v{s.SchemeVersion} ({s.GameFileCount} filename mappings, {s.AppliedSchemeCount} format profiles)");
+                if (s.SkippedSchemeTags.Length > 0)
+                    Console.WriteLine($"  Skipped profiles: {string.Join(", ", s.SkippedSchemeTags)}");
+                if (s.SkippedOptionCount > 0)
+                    Console.WriteLine($"  Skipped options : {s.SkippedOptionCount} (unavailable plugin types)");
+            }
+            else
+                Console.WriteLine($"  Scheme DB       : not loaded ({s.SchemeError})");
             Console.WriteLine($"  ImageIO read    : {s.ImageIOReadTypes.Length} UTIs");
             Console.WriteLine($"  ImageIO write   : {s.ImageIOWriteTypes.Length} UTIs");
             return 0;
@@ -112,6 +123,39 @@ namespace GARbro.MacEngine
                 Console.WriteLine($"{f.Type,-8} {rw}  {f.Tag,-18} {f.Description} [{exts}]");
             }
             Console.WriteLine($"\nTotal: {list.Count} format(s)");
+            return 0;
+        }
+
+        private static int RunSearch(EngineCore engine, Arguments args)
+        {
+            if (args.Positionals.Count != 1 || (args.Get("--query") == null && args.Get("--type") == null))
+                throw new ArgumentException("Search requires a folder or archive and --query or --type.");
+            int limit = 1000;
+            if (args.Get("--limit") is string value && !int.TryParse(value, out limit))
+                throw new ArgumentException("Invalid search limit.");
+            using var cancel = new CancellationTokenSource();
+            void Interrupt(object sender, ConsoleCancelEventArgs e)
+            {
+                e.Cancel = true;
+                cancel.Cancel();
+            }
+            Console.CancelKeyPress += Interrupt;
+            SearchResult result;
+            try
+            {
+                result = new ArchiveSearch(engine).Run(args.Positionals[0], args.Get("--query"),
+                    args.Get("--mode"), args.Get("--type"), limit, cancel.Token);
+            }
+            catch (OperationCanceledException) { return 130; }
+            finally { Console.CancelKeyPress -= Interrupt; }
+            if (args.Contains("--json")) Console.WriteLine(JsonSerializer.Serialize(result, JsonOpts));
+            else
+            {
+                foreach (var item in result.Matches)
+                    Console.WriteLine($"{item.Archive}\\t{item.Name}\\t{item.Type}\\t{item.Size}");
+                Console.Error.WriteLine($"{result.Opened} archive(s), {result.Skipped} skipped, {result.Matches.Count} match(es).");
+                if (result.Truncated) Console.Error.WriteLine("Results truncated. Narrow your search or raise --limit.");
+            }
             return 0;
         }
 
@@ -390,6 +434,7 @@ namespace GARbro.MacEngine
                 string[] allowed = cmd switch
                 {
                     "status" or "settings" => ["--json"],
+                    "search" => ["--json", "--query", "--mode", "--type", "--limit"],
                     "formats" => ["--json", "--type", "--search", "--writable"],
                     "list" or "ls" or "info" => ["--json", "--scheme", "--password", "--option"],
                     "extract" or "x" => ["--json", "--scheme", "--password", "--option", "--output",
@@ -470,6 +515,9 @@ namespace GARbro.MacEngine
         {
             Console.WriteLine("garbro-cli — GARbro for macOS (GPL-2.0-only)");
             Console.WriteLine("Usage:");
+            Console.WriteLine("  garbro-cli --version");
+            Console.WriteLine("  garbro-cli --mcp --root <folder> [--output <separate-folder>]");
+            Console.WriteLine("  garbro-cli search <folder-or-archive> [--query Q] [--mode literal|glob|regex] [--type image|audio|script|archive|unknown] [--limit N] [--json]");
             Console.WriteLine("  garbro-cli status [--json]");
             Console.WriteLine("  garbro-cli formats [--type archive|image|audio|script] [--writable] [--search Q] [--json]");
             Console.WriteLine("  garbro-cli list <archive> [--scheme NAME] [--password PW] [--option k=v] [--json]");

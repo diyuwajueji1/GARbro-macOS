@@ -319,7 +319,7 @@ final class EngineClient: @unchecked Sendable {
         }
     }
 
-    private func locateEngineExecutable() throws -> (URL, [String]) {
+    func locateEngineExecutable() throws -> (URL, [String]) {
         let fm = FileManager.default
 
         // 1. Explicit env override

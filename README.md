@@ -8,7 +8,7 @@ GARbro for macOS is an unofficial port of [morkt/GARbro](https://github.com/mork
 
 Requires macOS 14 or later on Apple silicon (arm64). [CI](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml) runs on macOS 15. macOS 14 remains untested.
 
-Both [release packages](https://github.com/diyuwajueji1/GARbro-macOS/releases) include the .NET runtime.
+Both [v1.1.0 packages](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0) include the .NET runtime.
 
 | Package | Installation |
 | --- | --- |
@@ -28,7 +28,7 @@ WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr
 
 ## Format support
 
-Since [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.0.0), the macOS port has added 52 archive handlers and 36 image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). To try them, download a [build of `main`](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml). The scheme database is still v148.
+Version 1.1.0 adds 52 archive handlers and 36 image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). Of the 649 archive handlers in this build, 21 support archive creation.
 
 | Format | Support on macOS |
 | --- | --- |
@@ -36,6 +36,8 @@ Since [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.0.0)
 | Entergram PAC, standalone EVB | Browse and extract. PAC supports non-streaming QuickLZ levels 1 and 3. |
 | Leaf PAK | Read and create `PAK/LAC` and `PAK/KCAP`. Both store filenames without directories. |
 | PlayStation TIM, KTX, YU-RIS YDG | Preview and convert. For PS2 TIM2 images, choose the alpha mode in **Formats & Settings**. |
+
+This release ships with [GARbro-Mod’s `Formats.dat`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources). It contains 1,235 game filename mappings. The Mac build loads 72 of 78 format profiles and hides 39 options that depend on missing plug-ins. Both the original and Mod databases report v148. Check **Formats & Settings** or run `garbro-cli status` to see which database is active.
 
 Run `garbro-cli formats` to see the full list for your build. The [original format list](https://morkt.github.io/GARbro/supported.html) covers the Windows version. Games using the same extension may use different archive layouts.
 
@@ -51,12 +53,15 @@ Double-click an archive or drop it onto the window. Select a file on the left to
 | Back / forward | ⌘[ or Backspace / ⌘] |
 | Next item in the file list | Space |
 | Filter by name | ⌥⌘F |
+| Search across archives | ⇧⌘F |
 | Add matching names to the selection, e.g. `*.png` | + or ⇧⌘M |
 | Create an archive | F3 or ⇧⌘N |
 | Extract | F4 or ⌘E |
 | Refresh | F5 or ⌘R |
 | Convert selected files | F6 or ⇧⌘K |
 | Show or hide the preview | ⌥⌘P |
+
+Choose **Edit → Search Archives…** to find files across a game folder. For example, choose **Wildcard** and enter `*.ks` to find matching script names. You can also use a substring, a regular expression or a file type. Double-click a result to open its archive and select the file. Search reads the indexes of recognized archives in the folder and its subfolders. It does not search file contents or descend into nested archives.
 
 **Select by Mask** lists extensions in the current view. Picking a pattern adds matching items to your selection.
 
@@ -71,11 +76,13 @@ Use **Formats & Settings** to change filename encodings, JPEG quality and other 
 ```sh
 cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
+"$cli" --version
 "$cli" status
 "$cli" formats
 "$cli" settings
 "$cli" formats --type archive --writable
 "$cli" list game.zip --json
+"$cli" search ./game --mode glob --query '*.ks' --json
 "$cli" extract game.zip -o scripts --filter '*.ks'
 "$cli" convert music.wav -o music.ogg
 "$cli" create output.zip --format ZIP ./assets
@@ -89,6 +96,12 @@ Both `--filter '*.ks'` and `--filter='*.ks'` are accepted. To select specific pa
 
 For JSON-RPC clients using `--server`, `extract` requires the current directory listing's `sessionId`. Omit `entries` to extract the entire directory. An empty array selects no files. When a row has a `selectionKey`, use it in place of `name` for preview, navigation and extraction. Read the new keys after a refresh.
 
+## Local MCP server
+
+Configure a stdio client to run the bundled CLI with `--mcp --root /path/to/game`. It can list installed handlers, scan the folder, inspect archives and search their entries. To allow extraction, add `--output /path/to/exports` and choose an existing folder outside the game directory. Output files always receive new names.
+
+See [client configuration and tool examples](docs/search-and-mcp.md#connect-an-mcp-client).
+
 ## Build and test
 
 The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3 and the .NET 10 SDK. The build script checks `.dotnet/dotnet` in the repository before searching `PATH`. Set `DOTNET_BIN` to override the SDK path.
@@ -101,7 +114,7 @@ The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3 and t
 
 The build produces `dist/GARbro.app` and `dist/engine/garbro-cli`. The packaging script mounts the DMG, unpacks the CLI, verifies the signatures and runs both copies of the engine before writing the packages and SHA-256 checksums to `dist/release/`.
 
-The [regression tests](Tests/) use synthetic files. They compare extracted bytes for XP3, ZIP, RPA, NSA, SAR, YPF and both Leaf PAK variants, and check decoded pixels for TIM, TIM2, KTX and YDG.
+The [regression tests](Tests/) use synthetic files. They compare extracted bytes for XP3, ZIP, RPA, NSA, SAR, YPF and both Leaf PAK variants, and check decoded pixels for TIM, TIM2, KTX and YDG. The [compatibility check](docs/search-and-mcp.md#compatibility-checks) can also compare an archive with a raw export from GARbro for Windows.
 
 The macOS sources are in [MacApp](MacApp/) and [MacEngine](MacEngine/). The [original GUI](GUI/) and `GARbro.sln` target Windows.
 

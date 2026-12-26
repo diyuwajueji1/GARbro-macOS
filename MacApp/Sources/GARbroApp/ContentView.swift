@@ -56,6 +56,7 @@ struct ContentView: View {
             Task { await vm.refreshCreatedArchive() }
         }) { CreateArchiveSheet(vm: vm) }
         .sheet(isPresented: $vm.showingFormatsSheet) { FormatCatalogSheet(vm: vm) }
+        .sheet(isPresented: $vm.showingArchiveSearch) { ArchiveSearchSheet(vm: vm) }
         .sheet(isPresented: $vm.showingMaskSheet) { MaskSheet(vm: vm) }
         .onChange(of: vm.listing?.sessionId) { _, _ in
             vm.editLocation = false

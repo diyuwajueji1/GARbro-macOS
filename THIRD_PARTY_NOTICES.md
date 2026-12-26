@@ -42,9 +42,9 @@ The following third-party components exist inside the upstream GARbro source tre
 
 ## Scheme Database (`ArcFormats/Resources/Formats.dat`)
 
-- `ArcFormats/Resources/Formats.dat` originates directly from the upstream `morkt/GARbro` repository (distributed under upstream repository terms alongside `ArcFormats`).
-- For `.NET 10` compatibility and security (eliminating runtime `BinaryFormatter` deserialization), this port parses `GameData/Formats.dat` at runtime using a strict-allowlist NRBF reader (`GameRes.MacCompat.Serialization.SafeNrbfDeserializer` built on `System.Formats.Nrbf`) with `BinaryFormatter` completely disabled.
-- Redistribution status of `Formats.dat` inherits upstream `morkt/GARbro` provenance; users repackaging or redistributing game-specific key databases should independently verify compliance with local regulations and upstream terms.
+- The packaged `GameData/Formats.dat` is an unmodified copy of [GARbro-Mod `e5de6d7c`](https://github.com/nanami5270/GARbro-Mod/blob/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources/Formats.dat). See the [upstream MIT notice](LICENSE-UPSTREAM-MIT). The original and Mod databases both report revision 148.
+- SHA-256 `2f02de85781fc0f6457bfd120e3d203bcb91a0c457a6240b80cd6453d6904abf`
+- The macOS reader uses `System.Formats.Nrbf` with a type allowlist. `BinaryFormatter` remains disabled. The optional `.lst` filename tables are separate resources and are not included.
 
 ## Managed (.NET) dependencies
 

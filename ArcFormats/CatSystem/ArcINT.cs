@@ -151,7 +151,9 @@ namespace GameRes.Formats.CatSystem
                         current_offset += name_length;
                         entry.Offset = file.View.ReadUInt32 (current_offset);
                         entry.Size   = file.View.ReadUInt32 (current_offset+4);
-                        if (entry.Offset <= current_offset || !entry.CheckPlacement (file.MaxOffset))
+                        // A zero-length final file may start exactly at EOF.
+                        bool empty_at_end = entry.Size == 0 && entry.Offset == file.MaxOffset;
+                        if (entry.Offset <= current_offset || (!empty_at_end && !entry.CheckPlacement (file.MaxOffset)))
                         {
                             dir.Clear();
                             break;

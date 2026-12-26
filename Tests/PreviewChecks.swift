@@ -83,8 +83,31 @@ struct PreviewChecks {
         }
     }
 
+    static func checkParameterSubmission() throws {
+        let data = Data(#"""
+        {"formatTag":"DXA8","isCreation":false,"fields":[
+            {"key":"title","label":"Preset","kind":"choice"},
+            {"key":"password","label":"Password","kind":"password","enabledWhenEmptyKey":"title"}
+        ]}
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(ParameterFormDescriptor.self, from: data)
+        for creation in [false, true] {
+            let form = ParameterFormDescriptor(formatTag: decoded.formatTag, title: nil, notice: nil,
+                                               isCreation: creation, fields: decoded.fields)
+            let password = form.fields[1]
+            var values = ["title": "", "password": "sample"]
+            precondition(password.isEnabled(in: values) && form.submission(values) == values)
+            values["title"] = "preset"
+            precondition(!password.isEnabled(in: values) && form.submission(values) == ["title": "preset"])
+            values["title"] = ""
+            precondition(form.submission(values)["password"] == "sample")
+        }
+        print("  [PASS] Manual password and preset are mutually exclusive")
+    }
+
     @MainActor static func main() async throws {
         if CommandLine.arguments.contains("--server") { return try serve() }
+        try checkParameterSubmission()
         DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
             print("PreviewChecks timed out")
             exit(1)

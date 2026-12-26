@@ -194,6 +194,7 @@
 "XP3 Version" = "XP3 版本";
 "Version 1" = "版本 1";
 "Version 2" = "版本 2";
+"Version 3 (hnfn)" = "版本 3（hnfn）";
 "Encryption Scheme" = "加密方案";
 "no encryption" = "不加密";
 "Compress Archive Index" = "压缩索引";
@@ -204,6 +205,10 @@
 "Compress Contents" = "压缩文件内容";
 "Filename Encoding" = "文件名编码";
 "Game / Preset" = "游戏或预设";
+"Enter password manually" = "手动输入密码";
+"DXA8 Password" = "DXA8 密码";
+"Game Title" = "游戏名称";
+"SiglusEngine Game Title" = "SiglusEngine 游戏名称";
 "Game Preset" = "游戏预设";
 "Game Scheme" = "游戏方案";
 "Known Game Scheme" = "已知游戏方案";

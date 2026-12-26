@@ -362,7 +362,8 @@ namespace GARbro.MacEngine
                 Console.Error.WriteLine("Usage: garbro-cli params <format-tag> [--creation]");
                 return 2;
             }
-            var fmt = FormatCatalog.Instance.Formats.FirstOrDefault(f => string.Equals(f.Tag, tag, StringComparison.OrdinalIgnoreCase));
+            string canonical = EngineCore.CanonicalFormatTag(tag);
+            var fmt = FormatCatalog.Instance.Formats.FirstOrDefault(f => string.Equals(f.Tag, canonical, StringComparison.OrdinalIgnoreCase));
             if (fmt == null)
             {
                 Console.Error.WriteLine($"Format not found: {tag}");

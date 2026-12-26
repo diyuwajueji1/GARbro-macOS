@@ -28,6 +28,7 @@ using GameRes.Formats.NitroPlus;
 using GameRes.Formats.NonColor;
 using GameRes.Formats.Properties;
 using GameRes.Formats.Qlie;
+using GameRes.Formats.RealLive;
 using GameRes.Formats.Selene;
 using GameRes.Formats.ShiinaRio;
 using GameRes.Formats.Strings;
@@ -265,6 +266,91 @@ namespace GameRes.Formats.GUI
             "Game Title",
             () => Settings.Default.BELLTitle,
             v => Settings.Default.BELLTitle = v) { }
+    }
+
+    public class WidgetBELLDATA : SimpleSchemeWidget
+    {
+        public WidgetBELLDATA() : base(
+            new[] { arcStrings.ArcIgnoreEncryption }.Concat(Cyberworks.DataOpener.KnownSchemes.Keys.OrderBy(x => x)),
+            "Game Title",
+            () => Settings.Default.BELLDATATitle,
+            v => Settings.Default.BELLDATATitle = v) { }
+    }
+
+    public class WidgetSCENE : SimpleSchemeWidget
+    {
+        public WidgetSCENE() : base(
+            new[] { arcStrings.YPFTryGuess }.Concat(RealLive.SceneOpener.KnownKeys.Keys.OrderBy(x => x)),
+            "SiglusEngine Game Title",
+            () => Settings.Default.SCENETitle,
+            v => Settings.Default.SCENETitle = v) { }
+    }
+
+    public class WidgetDXA : IParameterFormProvider
+    {
+        readonly Dictionary<string, IDxKey> m_knownKeys;
+        public byte[] PresetBytes { get; private set; }
+        public string ManualPassword { get; private set; } = "";
+
+        public WidgetDXA(IDictionary<string, IDxKey> titles)
+        {
+            m_knownKeys = titles != null
+                ? new Dictionary<string, IDxKey>(titles, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, IDxKey>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        public ParameterFormDescriptor DescribeForm(string formatTag, string notice, bool isCreation)
+        {
+            var fields = new List<ParameterField>();
+            if (m_knownKeys.Count > 0)
+            {
+                var options = WidgetHelpers.ToOptions(m_knownKeys.Keys.OrderBy(x => x));
+                options.Insert(0, new ParameterOption { Value = "", Label = "Enter password manually" });
+                fields.Add(new ParameterField
+                {
+                    Key = "title",
+                    Label = "Game / Preset",
+                    Kind = ParameterFieldKind.Choice,
+                    DefaultValue = "",
+                    Options = options,
+                });
+            }
+            fields.Add(new ParameterField
+            {
+                Key = "password",
+                Label = "DXA8 Password",
+                Kind = ParameterFieldKind.Password,
+                DefaultValue = "",
+                EnabledWhenEmptyKey = m_knownKeys.Count > 0 ? "title" : null,
+            });
+            return new ParameterFormDescriptor
+            {
+                FormatTag = formatTag,
+                Title = $"{formatTag} Encryption Parameters",
+                Notice = notice,
+                IsCreation = isCreation,
+                Fields = fields,
+            };
+        }
+
+        public void ApplyValues(IReadOnlyDictionary<string, string> values)
+        {
+            string title = WidgetHelpers.GetOrDefault(values, "title",
+                           WidgetHelpers.GetOrDefault(values, "scheme", ""));
+            string password = WidgetHelpers.GetOrDefault(values, "password", "");
+            if (string.IsNullOrEmpty(title))
+            {
+                PresetBytes = null;
+                ManualPassword = password;
+                return;
+            }
+            if (!string.IsNullOrEmpty(password))
+                throw new ArgumentException("Choose a DXA8 preset or enter a password, not both.");
+            if (!m_knownKeys.TryGetValue(title, out var preset) || preset?.Password == null)
+                throw new ArgumentException("Unknown DXA8 preset.");
+            PresetBytes = preset.Password;
+            ManualPassword = null;
+        }
     }
 
     public class WidgetSCR : SimpleSchemeWidget
@@ -761,9 +847,17 @@ namespace GameRes.Formats.GUI
 
     public class CreateXP3Widget : IParameterFormProvider
     {
+        static string DefaultScheme()
+        {
+            string selected = Settings.Default.XP3Scheme;
+            return !string.IsNullOrEmpty(selected) && Xp3Opener.KnownSchemes.TryGetValue(selected, out var scheme)
+                && Xp3Opener.CanWriteScheme(scheme) ? selected : arcStrings.ArcNoEncryption;
+        }
+
         public ParameterFormDescriptor DescribeForm(string formatTag, string notice, bool isCreation)
         {
-            var schemes = new[] { arcStrings.ArcNoEncryption }.Concat(Xp3Opener.KnownSchemes.Keys.OrderBy(x => x));
+            var schemes = new[] { arcStrings.ArcNoEncryption }.Concat(Xp3Opener.KnownSchemes
+                .Where(pair => Xp3Opener.CanWriteScheme(pair.Value)).Select(pair => pair.Key).OrderBy(x => x));
             return new ParameterFormDescriptor
             {
                 FormatTag = formatTag,
@@ -782,6 +876,7 @@ namespace GameRes.Formats.GUI
                         {
                             new ParameterOption { Value = "1", Label = "Version 1" },
                             new ParameterOption { Value = "2", Label = "Version 2" },
+                            new ParameterOption { Value = "3", Label = "Version 3 (hnfn)" },
                         }
                     },
                     new ParameterField
@@ -789,7 +884,7 @@ namespace GameRes.Formats.GUI
                         Key = "scheme",
                         Label = "Encryption Scheme",
                         Kind = ParameterFieldKind.Choice,
-                        DefaultValue = Settings.Default.XP3Scheme ?? arcStrings.ArcNoEncryption,
+                        DefaultValue = DefaultScheme(),
                         Options = WidgetHelpers.ToOptions(schemes),
                     },
                     new ParameterField { Key = "compressHeader", Label = "Compress Archive Index", Kind = ParameterFieldKind.Boolean, DefaultValue = Settings.Default.XP3CompressHeader.ToString() },
@@ -801,9 +896,20 @@ namespace GameRes.Formats.GUI
 
         public void ApplyValues(IReadOnlyDictionary<string, string> values)
         {
-            if (int.TryParse(WidgetHelpers.GetOrDefault(values, "version", ""), out int ver) && (ver == 1 || ver == 2))
+            string selected = WidgetHelpers.GetOrDefault(values, "scheme", DefaultScheme());
+            // CLI scripts use the English option even when the GUI is localized.
+            if (string.Equals(selected, "no encryption", StringComparison.OrdinalIgnoreCase))
+                selected = arcStrings.ArcNoEncryption;
+            if (!string.IsNullOrEmpty(selected) && selected != arcStrings.ArcNoEncryption)
+            {
+                if (!Xp3Opener.KnownSchemes.TryGetValue(selected, out var scheme))
+                    throw new ArgumentException($"Unknown XP3 scheme: {selected}");
+                if (!Xp3Opener.CanWriteScheme(scheme))
+                    throw new NotSupportedException($"XP3 scheme is read-only: {selected}");
+            }
+            if (int.TryParse(WidgetHelpers.GetOrDefault(values, "version", ""), out int ver) && (ver == 1 || ver == 2 || ver == 3))
                 Settings.Default.XP3Version = ver;
-            Settings.Default.XP3Scheme = WidgetHelpers.GetOrDefault(values, "scheme", Settings.Default.XP3Scheme);
+            Settings.Default.XP3Scheme = selected;
             Settings.Default.XP3CompressHeader = WidgetHelpers.GetBool(values, "compressHeader", Settings.Default.XP3CompressHeader);
             Settings.Default.XP3CompressContents = WidgetHelpers.GetBool(values, "compressContents", Settings.Default.XP3CompressContents);
             Settings.Default.XP3RetainStructure = WidgetHelpers.GetBool(values, "retainStructure", Settings.Default.XP3RetainStructure);

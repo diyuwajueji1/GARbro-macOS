@@ -269,6 +269,11 @@ namespace GARbro.MacEngine
             e.InputResult = true;
         }
 
+        // Older clients used BIN/DXLIB. Resolve it on input only, so the
+        // format registry and Formats.dat continue to use a single DXA8 tag.
+        internal static string CanonicalFormatTag(string tag) =>
+            string.Equals(tag, "BIN/DXLIB", StringComparison.OrdinalIgnoreCase) ? "DXA8" : tag;
+
         public List<FormatInfoDto> ListFormats(string typeFilter = null, bool writableOnly = false, string search = null)
         {
             IEnumerable<IResource> list = FormatCatalog.Instance.Formats;
@@ -278,7 +283,7 @@ namespace GARbro.MacEngine
                 list = list.Where(f => f.CanWrite);
             if (!string.IsNullOrWhiteSpace(search))
             {
-                string q = search.Trim();
+                string q = CanonicalFormatTag(search.Trim());
                 list = list.Where(f =>
                     (f.Tag?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
                     (f.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
@@ -1186,8 +1191,10 @@ namespace GARbro.MacEngine
                 throw new ArgumentException($"Writable archive format '{formatTag}' not found.");
 
             var widget = fmt.GetCreationWidget();
-            if (widget is IParameterFormProvider provider && optionsDict != null)
-                provider.ApplyValues(optionsDict);
+            // Omitting RPC options must apply the same creation defaults as an
+            // empty CLI option set, even after opening an archive in this session.
+            if (widget is IParameterFormProvider provider)
+                provider.ApplyValues(optionsDict ?? new Dictionary<string, string>());
             var resOptions = widget != null ? fmt.GetOptions(widget) : fmt.GetDefaultOptions();
 
             // GARbro's format writers read Entry.Name relative to the working directory.

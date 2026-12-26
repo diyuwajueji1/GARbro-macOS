@@ -8,7 +8,7 @@ GARbro for macOS is an unofficial port of [morkt/GARbro](https://github.com/mork
 
 Requires macOS 14 or later on Apple silicon (arm64). [CI](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml) runs on macOS 15. macOS 14 remains untested.
 
-[v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/latest) is the current stable release. To try cross-archive search, the MCP server and the updated format handlers, download [v1.1.0 Beta 1](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0-beta.1). Both the DMG and the CLI archive include the .NET runtime.
+[Download v1.1.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/latest). The DMG and standalone CLI archive both include the .NET runtime.
 
 | Package | Installation |
 | --- | --- |
@@ -28,16 +28,18 @@ WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr
 
 ## Format support
 
-Version 1.1.0 Beta 1 adds 52 archive handlers and 36 image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). Of the 649 archive handlers in this build, 21 support archive creation.
+Version 1.1.0 adds archive handlers and image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). The app includes 653 archive handlers, 21 of which can also create archives.
 
 | Format | Support on macOS |
 | --- | --- |
 | Electron ASAR, HuneX HFA, NEKO WORKs EXFS | Browse and extract. ASAR links and external files are skipped. |
 | Entergram PAC, standalone EVB | Browse and extract. PAC supports non-streaming QuickLZ levels 1 and 3. |
+| NeXAS PAC | Mode 7 archives can contain both stored and Zstandard-compressed files. |
+| RealLive | Read single-entry OVK archives, preview G00 and G01 images, and browse individual frames. |
 | Leaf PAK | Read and create `PAK/LAC` and `PAK/KCAP`. Both store filenames without directories. |
 | PlayStation TIM, KTX, YU-RIS YDG | Preview and convert. For PS2 TIM2 images, choose the alpha mode in **Formats & Settings**. |
 
-This release ships with [GARbro-Mod’s `Formats.dat`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources). It contains 1,235 game filename mappings. The Mac build loads 72 of 78 format profiles and hides 39 options that depend on missing plug-ins. Both the original and Mod databases report v148. Check **Formats & Settings** or run `garbro-cli status` to see which database is active.
+GARbro for macOS uses [GARbro-Mod’s `Formats.dat`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources). It contains 1,235 game filename mappings. Version 1.1.0 loads all 78 format profiles. Both the original and Mod databases report v148. Check **Formats & Settings** or run `garbro-cli status` to see which database is active.
 
 Run `garbro-cli formats` to see the full list for your build. The [original format list](https://morkt.github.io/GARbro/supported.html) covers the Windows version. Games using the same extension may use different archive layouts.
 
@@ -92,7 +94,11 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 Both `--filter '*.ks'` and `--filter='*.ks'` are accepted. To select specific paths, use one or more `--entry` options instead of `--filter`. If a path occurs more than once in the archive, `--entry` extracts every occurrence.
 
-`create` replaces the destination only after a successful write. Canceling the operation or encountering a write error leaves the existing archive intact. When creating an XP3 archive, keep the folder structure if different folders contain files with the same name.
+`create` replaces the destination only after a successful write. Canceling the operation or encountering a write error leaves the existing archive intact. Use `garbro-cli params XP3` to list read options and `garbro-cli params XP3 --creation` to list write options. The creation menu excludes schemes that require an external game plug-in or use an unsupported filename layout.
+
+XP3 paths are limited to 256 UTF-16 code units, including directory names. Version 3 treats paths that differ only in case as duplicates. Keep the folder structure when different directories contain files with the same name. If paths still conflict, rename the files or use version 2.
+
+For DxLib 8, choose a preset or enter a password manually. GARbro uses the archive’s code page for the password and filenames, with CP932 as the fallback. The CLI still accepts the former `BIN/DXLIB` tag for parameter lookup and format search. Results use `DXA8`.
 
 For JSON-RPC clients using `--server`, `extract` requires the current directory listing's `sessionId`. Omit `entries` to extract the entire directory. An empty array selects no files. When a row has a `selectionKey`, use it in place of `name` for preview, navigation and extraction. Read the new keys after a refresh.
 
@@ -104,7 +110,7 @@ See [client configuration and tool examples](docs/search-and-mcp.md#connect-an-m
 
 ## Build and test
 
-The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3 and the .NET 10 SDK. The build script checks `.dotnet/dotnet` in the repository before searching `PATH`. Set `DOTNET_BIN` to override the SDK path.
+The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3.9 or later and the .NET 10 SDK. The build script checks `.dotnet/dotnet` in the repository before searching `PATH`. Set `DOTNET_BIN` to override the SDK path.
 
 ```sh
 ./scripts/build-macos.sh

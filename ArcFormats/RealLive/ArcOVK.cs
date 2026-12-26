@@ -42,6 +42,8 @@ namespace GameRes.Formats.RealLive
         public OvkOpener ()
         {
             Extensions = new string[] { "ovk", "nwk" };
+            // A one-entry index also matches FPK's signature. Let the extension break the tie.
+            Signatures = new uint[] { 0, 1 };
         }
 
         public override ArcFile TryOpen (ArcView file)

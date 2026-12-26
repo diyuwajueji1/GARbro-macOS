@@ -42,6 +42,7 @@ namespace GameRes.Formats.NeXAS
         Huffman,
         Deflate,
         DeflateOrNone,
+        ZstdOrNone = 7,
     }
 
     public class PacArchive : ArcFile
@@ -160,7 +161,8 @@ namespace GameRes.Formats.NeXAS
                     entry.Size          = index.ReadUInt32();
                     if (!entry.CheckPlacement (m_file.MaxOffset))
                         return false;
-                    entry.IsPacked = m_pack_type != 0 && (m_pack_type != 4 || entry.Size != entry.UnpackedSize);
+                    bool mixed = PackType == Compression.DeflateOrNone || PackType == Compression.ZstdOrNone;
+                    entry.IsPacked = PackType != Compression.None && (!mixed || entry.Size != entry.UnpackedSize);
                     m_dir.Add (entry);
                 }
                 return true;
@@ -187,11 +189,40 @@ namespace GameRes.Formats.NeXAS
                     var unpacked = HuffmanDecode (packed, (int)pent.UnpackedSize);
                     return new BinMemoryStream (unpacked, 0, (int)pent.UnpackedSize, entry.Name);
                 }
+#if NET
+            case Compression.ZstdOrNone:
+                return new PacZstdStream (input, pent.UnpackedSize);
+#endif
             case Compression.Deflate:
             default:
                 return new ZLibStream (input, CompressionMode.Decompress);
             }
         }
+
+#if NET
+        // Check the index against the actual stream before extraction commits its output.
+        sealed class PacZstdStream : InputProxyStream
+        {
+            long m_remaining;
+
+            public PacZstdStream (Stream input, uint size)
+                : base (new ZstdSharp.DecompressionStream (input, leaveOpen: false))
+            {
+                m_remaining = size;
+            }
+
+            public override int Read (byte[] buffer, int offset, int count)
+            {
+                if (count == 0)
+                    return 0;
+                int read = BaseStream.Read (buffer, offset, (int)Math.Min (count, m_remaining + 1));
+                if (read > m_remaining || (read == 0 && m_remaining != 0))
+                    throw new InvalidDataException ("PAC entry size does not match the archive index.");
+                m_remaining -= read;
+                return read;
+            }
+        }
+#endif
 
         static private byte[] HuffmanDecode (byte[] packed, int unpacked_size)
         {

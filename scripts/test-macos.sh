@@ -324,7 +324,7 @@ try:
 
     proc = subprocess.Popen([*cli_cmd, "--server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     param_prompts = []
-    def rpc_raw(req_id, method, params=None):
+    def rpc_raw(req_id, method, params=None, xp3_choice=None):
         msg = {"id": req_id, "method": method}
         if params is not None:
             msg["params"] = params
@@ -335,6 +335,8 @@ try:
             if resp.get("type") == "parameters_request":
                 param_prompts.append(resp["form"]["formatTag"])
                 defaults = {f["key"]: f.get("defaultValue", "") for f in resp["form"].get("fields", [])}
+                if xp3_choice and resp["form"]["formatTag"] == "XP3":
+                    defaults["scheme"] = xp3_choice
                 reply = {"type": "parameters_response", "requestId": resp["requestId"], "accepted": True, "values": defaults}
                 proc.stdin.write(json.dumps(reply) + "\n")
                 proc.stdin.flush()
@@ -353,13 +355,10 @@ try:
     status = ready["status"]
     assert (status["schemeSource"], status["schemeVersion"]) == ("GARbro-Mod", 148), status
     assert status["gameFileCount"] == 1235, status
-    assert status["appliedSchemeCount"] >= 72, status
-    assert status["appliedSchemeCount"] + len(status["skippedSchemeTags"]) == 78, status
-    assert set(status["skippedSchemeTags"]) <= {
-        "ARC/Cyberworks/2", "DATA/Csystem", "DXA8", "FCD", "FPD", "PCK/SCENE"
-    }, status
-    assert 0 <= status["skippedOptionCount"] <= 39, status
-    print("  [PASS] Mod database identity, game filename mappings and plugin coverage")
+    assert status["appliedSchemeCount"] == 78, status
+    assert status["skippedSchemeTags"] == [], status
+    assert status["skippedOptionCount"] == 0, status
+    print("  [PASS] Mod database identity, game filename mappings and 100% plugin coverage")
 
     nav1 = rpc("1", "navigate", {"path": nested_xp3})
     assert nav1["isVirtual"] is True and len(nav1["entries"]) == 1
@@ -384,6 +383,21 @@ try:
     assert cform["formatTag"] == "XP3" and len(cform["fields"]) >= 2
     bad_resp = rpc_raw("15", "nonexistent_method")
     assert bad_resp["ok"] is False and bad_resp["errorCode"] == "NotSupportedException"
+
+    # Keep the same server alive across the read-only selection and a create
+    # request without an options dictionary. The new archive must be plain.
+    param_prompts.clear()
+    opened = rpc_raw("16", "navigate", {"path": nested_xp3}, xp3_choice="Ninki Seiyuu [Steam]")
+    assert opened["ok"] and "XP3" in param_prompts, opened
+    rpc("17", "navigate", {"path": nested_src})
+    plain = os.path.join(work, "rpc-default.xp3")
+    packed = rpc("18", "create_archive", {"formatTag": "XP3", "inputs": [nested_src], "outputPath": plain})
+    assert packed["count"] == 1
+    plain_dir = os.path.join(work, "rpc-default")
+    run("extract", plain, "-o", plain_dir, "--scheme", "no encryption")
+    with open(os.path.join(plain_dir, "inner.zip"), "rb") as actual, open(os.path.join(nested_src, "inner.zip"), "rb") as original:
+        assert actual.read() == original.read()
+    print("  [PASS] RPC creation without options discards a previous read-only XP3 selection")
 
     proc.stdin.write(json.dumps({"type": "shutdown"}) + "\n")
     proc.stdin.flush()
@@ -443,8 +457,10 @@ swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
     "$ROOT_DIR/Tests/PreviewChecks.swift" -o "$CHECK_DIR/PreviewChecks"
 "$CHECK_DIR/PreviewChecks"
 python3 "$ROOT_DIR/Tests/mod_formats.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/mod_schemes.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/spvm.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/entergram.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/archive_regressions.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/evb.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/settings.py" "${CLI_CMD[@]}"
 python3 "$ROOT_DIR/Tests/archive_search.py" "${CLI_CMD[@]}"

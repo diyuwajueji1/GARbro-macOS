@@ -49,6 +49,12 @@ namespace GameRes.Formats.YuRis
         public uint     CheckSum;
     }
 
+    public enum YpfCompression
+    {
+        Zlib = 0,
+        Snappy = 1,
+    }
+
     [Serializable]
     public class YpfScheme
     {
@@ -57,6 +63,7 @@ namespace GameRes.Formats.YuRis
         public bool     GuessKey;
         public uint     ExtraHeaderSize;
         public uint     ScriptKey;
+        public YpfCompression CompressType;
 
         public YpfScheme () { }
 
@@ -67,6 +74,7 @@ namespace GameRes.Formats.YuRis
             GuessKey = false;
             ExtraHeaderSize = 0;
             ScriptKey = script_key;
+            CompressType = YpfCompression.Zlib;
         }
 
         public YpfScheme (byte[] swap_table)
@@ -74,17 +82,26 @@ namespace GameRes.Formats.YuRis
             SwapTable = swap_table;
             GuessKey = true;
             ExtraHeaderSize = 0;
+            CompressType = YpfCompression.Zlib;
         }
     }
 
     public class YpfArchive : ArcFile
     {
         public uint     ScriptKey;
+        public YpfCompression CompressType;
 
         public YpfArchive (ArcView arc, ArchiveFormat impl, ICollection<Entry> dir, uint script_key)
             : base (arc, impl, dir)
         {
             ScriptKey = script_key;
+        }
+
+        public YpfArchive (ArcView arc, ArchiveFormat impl, ICollection<Entry> dir, uint script_key, YpfCompression compress_type)
+            : base (arc, impl, dir)
+        {
+            ScriptKey = script_key;
+            CompressType = compress_type;
         }
     }
 
@@ -142,8 +159,8 @@ namespace GameRes.Formats.YuRis
             if (null == dir || 0 == dir.Count)
                 return null;
 
-            if (scheme.ScriptKey != 0)
-                return new YpfArchive (file, this, dir, scheme.ScriptKey);
+            if (scheme.ScriptKey != 0 || scheme.CompressType != YpfCompression.Zlib)
+                return new YpfArchive (file, this, dir, scheme.ScriptKey, scheme.CompressType);
             else
                 return new ArcFile (file, this, dir);
         }
@@ -154,7 +171,28 @@ namespace GameRes.Formats.YuRis
             var ypf = arc as YpfArchive;
             Stream input = base.OpenEntry (arc, entry);
             if (null != packed_entry && packed_entry.IsPacked)
-                input = new ZLibStream (input, CompressionMode.Decompress);
+            {
+                if (ypf != null && ypf.CompressType == YpfCompression.Snappy)
+                {
+                    using (var packed = input)
+                    {
+                        var compress_data = new byte[entry.Size];
+                        int total = 0;
+                        while (total < compress_data.Length)
+                        {
+                            int n = packed.Read (compress_data, total, compress_data.Length - total);
+                            if (n <= 0) throw new EndOfStreamException();
+                            total += n;
+                        }
+                        var decompress_data = DecompressSnappy (compress_data, total);
+                        input = new BinMemoryStream (decompress_data, entry.Name);
+                    }
+                }
+                else
+                {
+                    input = new ZLibStream (input, CompressionMode.Decompress);
+                }
+            }
             uint unpacked_size = null == packed_entry ? entry.Size : packed_entry.UnpackedSize;
             if (null == ypf || 0 == ypf.ScriptKey || unpacked_size <= 0x20
                 || !entry.Name.HasExtension (".ybn"))
@@ -162,11 +200,98 @@ namespace GameRes.Formats.YuRis
             using (input)
             {
                 var data = new byte[unpacked_size];
-                input.Read (data, 0, data.Length);
+                int total = 0;
+                while (total < data.Length)
+                {
+                    int n = input.Read (data, total, data.Length - total);
+                    if (n <= 0) break;
+                    total += n;
+                }
                 if (Binary.AsciiEqual (data, 0, "YSTB"))
                     DecryptYstb (data, ypf.ScriptKey);
                 return new BinMemoryStream (data, entry.Name);
             }
+        }
+
+        internal static byte[] DecompressSnappy (byte[] input, int inputLength)
+        {
+            int inPos = 0;
+            uint uncompressedLen = 0;
+            int shift = 0;
+            while (inPos < inputLength)
+            {
+                byte b = input[inPos++];
+                uncompressedLen |= (uint)(b & 0x7F) << shift;
+                if ((b & 0x80) == 0)
+                    break;
+                shift += 7;
+                if (shift >= 35)
+                    throw new InvalidDataException ("Invalid Snappy length varint.");
+            }
+            if (uncompressedLen > int.MaxValue)
+                throw new InvalidDataException ("Snappy payload exceeds maximum supported length.");
+
+            var output = new byte[uncompressedLen];
+            int outPos = 0;
+            while (inPos < inputLength)
+            {
+                byte tag = input[inPos++];
+                int tagType = tag & 0x03;
+                if (tagType == 0)
+                {
+                    int len = tag >> 2;
+                    if (len >= 60)
+                    {
+                        int extraBytes = len - 59;
+                        if (inPos + extraBytes > inputLength)
+                            throw new InvalidDataException ("Truncated Snappy literal length.");
+                        len = 0;
+                        for (int i = 0; i < extraBytes; ++i)
+                            len |= input[inPos++] << (8 * i);
+                    }
+                    ++len;
+                    if (len < 0 || inPos + len > inputLength || outPos + len > output.Length)
+                        throw new InvalidDataException ("Snappy literal out of bounds.");
+                    Buffer.BlockCopy (input, inPos, output, outPos, len);
+                    inPos += len;
+                    outPos += len;
+                }
+                else
+                {
+                    int length;
+                    uint offset;
+                    if (tagType == 1)
+                    {
+                        if (inPos >= inputLength)
+                            throw new InvalidDataException ("Truncated Snappy copy-1 offset.");
+                        length = ((tag >> 2) & 0x07) + 4;
+                        offset = (uint)(((tag & 0xE0) << 3) | input[inPos++]);
+                    }
+                    else if (tagType == 2)
+                    {
+                        if (inPos + 2 > inputLength)
+                            throw new InvalidDataException ("Truncated Snappy copy-2 offset.");
+                        length = (tag >> 2) + 1;
+                        offset = (uint)(input[inPos] | (input[inPos + 1] << 8));
+                        inPos += 2;
+                    }
+                    else
+                    {
+                        if (inPos + 4 > inputLength)
+                            throw new InvalidDataException ("Truncated Snappy copy-4 offset.");
+                        length = (tag >> 2) + 1;
+                        offset = LittleEndian.ToUInt32 (input, inPos);
+                        inPos += 4;
+                    }
+                    if (offset == 0 || offset > (uint)outPos || outPos + length > output.Length)
+                        throw new InvalidDataException ("Snappy copy out of bounds.");
+                    Binary.CopyOverlapped (output, outPos - (int)offset, outPos, length);
+                    outPos += length;
+                }
+            }
+            if (outPos != output.Length)
+                throw new InvalidDataException ("Snappy output length mismatch.");
+            return output;
         }
 
         public override ResourceOptions GetDefaultOptions ()
@@ -465,14 +590,23 @@ namespace GameRes.Formats.YuRis
                         return null;
                     byte[] raw_name = m_file.View.ReadBytes (dir_offset, name_size);
                     dir_offset += name_size;
-                    if (guess_key)
+                    for (int ext_size = 4; ext_size <= 5; ++ext_size)
                     {
-                        if (name_size < 4)
-                            return null;
-                        // assume filename contains '.' and 3-characters extension.
-                        key = (byte)(raw_name[name_size-4] ^ '.');
-                        guess_key = false;
+                        if (!guess_key || name_size < ext_size)
+                            break;
+                        key = (byte)(raw_name[name_size - ext_size] ^ '.');
+                        int c = 1;
+                        for (; c < ext_size; ++c)
+                        {
+                            char t = (char)(raw_name[name_size - c] ^ key);
+                            if (!char.IsLetter (t))
+                                break;
+                        }
+                        if (c == ext_size)
+                            guess_key = false;
                     }
+                    if (guess_key)
+                        return null;
                     for (uint i = 0; i < name_size; ++i)
                     {
                         raw_name[i] ^= key;

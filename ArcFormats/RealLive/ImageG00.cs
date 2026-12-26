@@ -46,6 +46,38 @@ namespace GameRes.Formats.RealLive
         public override string Description { get { return "RealLive engine image format"; } }
         public override uint     Signature { get { return 0; } }
 
+        public G00Format ()
+        {
+            Extensions = new[] { "g00", "g01" };
+        }
+
+        // Both the preview and archive readers use the same v2 table and LZ block.
+        internal static int ReadTileCount (IBinaryStream file)
+        {
+            file.Position = 5;
+            int count = file.ReadInt32();
+            long data_offset = 9L + count * 0x18L;
+            if (!ArchiveFormat.IsSaneCount (count) || data_offset + 8 > file.Length)
+                return 0;
+            file.Position = data_offset;
+            int packed = file.ReadInt32();
+            int unpacked = file.ReadInt32();
+            // A two-byte back-reference expands to at most 17 bytes.
+            if (packed < 8 || packed > file.Length - data_offset
+                || unpacked < 4 + count * 8 || unpacked > (packed - 8L) * 17 / 2)
+                return 0;
+            return count;
+        }
+
+        internal static uint ReadTileLength (IBinaryStream input, long offset, int count)
+        {
+            // Reused frames point at the original data with a negative byte length.
+            long size = Math.Abs ((long)input.ReadInt32());
+            if (size != 0 && (offset < 4L + count * 8L || offset + size > input.Length))
+                throw new InvalidFormatException();
+            return (uint)size;
+        }
+
         public override ImageMetaData ReadMetaData (IBinaryStream file)
         {
             int type = file.ReadByte();
@@ -57,8 +89,7 @@ namespace GameRes.Formats.RealLive
                 return null;
             if (2 == type)
             {
-                int count = file.ReadInt32();
-                if (count <= 0 || count > 0x1000)
+                if (ReadTileCount (file) == 0)
                     return null;
             }
             else
@@ -95,7 +126,7 @@ namespace GameRes.Formats.RealLive
         public int  X;
         public int  Y;
         public uint Offset;
-        public int  Length;
+        public uint Length;
     }
 
     internal sealed class G00Reader : IDisposable
@@ -154,7 +185,10 @@ namespace GameRes.Formats.RealLive
         void UnpackV2 ()
         {
             Format = PixelFormats.Bgra32;
-            int tile_count = m_input.ReadInt32();
+            int tile_count = G00Format.ReadTileCount (m_input);
+            if (tile_count == 0)
+                throw new InvalidFormatException();
+            m_input.Position = 9;
             var tiles = new List<Tile> (tile_count);
             for (int i = 0; i < tile_count; ++i)
             {
@@ -168,43 +202,53 @@ namespace GameRes.Formats.RealLive
             {
                 if (input.ReadInt32() != tile_count)
                     throw new InvalidFormatException();
-                int dst_stride = m_width * 4;
-                m_output = new byte[m_height * dst_stride];
                 for (int i = 0; i < tile_count; ++i)
                 {
                     tiles[i].Offset = input.ReadUInt32();
-                    tiles[i].Length = input.ReadInt32();
+                    tiles[i].Length = G00Format.ReadTileLength (input, tiles[i].Offset, tile_count);
                 }
-                var tile = tiles.First (t => t.Length != 0);
+                var tile = tiles.FirstOrDefault (t => t.Length != 0);
+                if (tile == null)
+                    throw new InvalidFormatException();
 
                 input.Position = tile.Offset;
-                int tile_type = input.ReadUInt16();
-                int count = input.ReadUInt16();
-                if (tile_type != 1)
-                    throw new InvalidFormatException();
-                input.Seek (0x70, SeekOrigin.Current);
-                for (int i = 0; i < count; ++i)
-                {
-                    int tile_x = input.ReadUInt16();
-                    int tile_y = input.ReadUInt16();
-                    input.ReadInt16();
-                    int tile_width = input.ReadUInt16();
-                    int tile_height = input.ReadUInt16();
-                    input.Seek (0x52, SeekOrigin.Current);
+                m_output = ReadFrame (input, tile.Length, tile.X, tile.Y, m_width, m_height);
+            }
+        }
 
-                    tile_x += tile.X;
-                    tile_y += tile.Y;
-                    if (tile_x + tile_width > m_width || tile_y + tile_height > m_height)
+        // The standalone preview and the archive browser must respect the same frame boundary.
+        internal static byte[] ReadFrame (IBinaryStream input, uint length, int x, int y, int width, int height)
+        {
+            long end = input.Position + length;
+            if (length < 0x74 || end > input.Length || input.ReadUInt16() != 1)
+                throw new InvalidFormatException();
+            int count = input.ReadUInt16();
+            input.Seek (0x70, SeekOrigin.Current);
+            int stride = width * 4;
+            var pixels = new byte[checked(height * stride)];
+            for (int i = 0; i < count; ++i)
+            {
+                if (end - input.Position < 0x5C)
+                    throw new InvalidFormatException();
+                long left = (long)x + input.ReadUInt16();
+                long top = (long)y + input.ReadUInt16();
+                input.ReadInt16();
+                int w = input.ReadUInt16();
+                int h = input.ReadUInt16();
+                input.Seek (0x52, SeekOrigin.Current);
+                int bytes = w * 4;
+                if (left < 0 || top < 0 || left + w > width || top + h > height
+                    || (long)bytes * h > end - input.Position)
+                    throw new InvalidFormatException();
+                int dst = (int)top * stride + (int)left * 4;
+                for (int row = 0; row < h; ++row)
+                {
+                    if (input.Read (pixels, dst, bytes) != bytes)
                         throw new InvalidFormatException();
-                    int dst = tile_y * dst_stride + tile_x * 4;
-                    int tile_stride = tile_width * 4;
-                    for (int row = 0; row < tile_height; ++row)
-                    {
-                        input.Read (m_output, dst, tile_stride);
-                        dst += dst_stride;
-                    }
+                    dst += stride;
                 }
             }
+            return pixels;
         }
 
         public static byte[] LzDecompress (IBinaryStream input, int min_count, int bytes_pp)
@@ -237,7 +281,8 @@ namespace GameRes.Formats.RealLive
                     int count = (offset & 0xF) + min_count;
                     offset >>= 4;
                     offset *= bytes_pp;
-                    count *= bytes_pp;
+                    // The last match may extend past the declared output by a partial run.
+                    count = Math.Min (count * bytes_pp, output.Length - dst);
                     Binary.CopyOverlapped (output, dst-offset, dst, count);
                     dst += count;
                 }

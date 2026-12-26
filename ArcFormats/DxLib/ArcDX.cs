@@ -106,7 +106,6 @@ namespace GameRes.Formats.DxLib
             {
                 var encryption = arc.Encryption;
                 KnownKeys.Insert (0, encryption);
-                Trace.WriteLine (string.Format ("Restored key '{0}'", encryption.Password, "[DXA]"));
             }
             return arc;
         }
@@ -120,7 +119,7 @@ namespace GameRes.Formats.DxLib
             {
                 var dir = ReadIndex (file, 6, key);
                 if (dir != null)
-                    return new DxArchive (file, this, dir, new DxKey (key), 6);
+                    return new DxArchive (file, this, dir, DxKey.CreateInstanceFromKey (key), 6);
             }
             key = new byte[12];
             for (short version = 4; version >= 1; --version)
@@ -145,7 +144,7 @@ namespace GameRes.Formats.DxLib
                 {
                     var dir = ReadIndex (file, version, key);
                     if (null != dir)
-                        return new DxArchive (file, this, dir, new DxKey (key), version);
+                        return new DxArchive (file, this, dir, DxKey.CreateInstanceFromKey (key), version);
                 }
                 catch { /* ignore parse errors */ }
             }
@@ -198,7 +197,7 @@ namespace GameRes.Formats.DxLib
             }
         }
 
-        byte[] Unpack (Stream stream)
+        protected byte[] Unpack (Stream stream)
         {
             using (var input = new ArcView.Reader (stream))
             {
@@ -262,7 +261,7 @@ namespace GameRes.Formats.DxLib
             }
         }
 
-        List<Entry> ReadIndex (ArcView file, int version, byte[] key)
+        protected List<Entry> ReadIndex (ArcView file, int version, byte[] key)
         {
             DxHeader dx = null;
             if (version <= 4)
@@ -271,7 +270,7 @@ namespace GameRes.Formats.DxLib
                 dx = ReadArcHeaderV6 (file, version, key);
             if (null == dx || dx.DirTable >= dx.IndexSize || dx.FileTable >= dx.IndexSize)
                 return null;
-            using (var encrypted = file.CreateStream (dx.IndexOffset, dx.IndexSize))
+            using (var encrypted = file.CreateStream (dx.IndexOffset, (uint)dx.IndexSize))
             using (var index = new EncryptedStream (encrypted, version >= 6 ? 0 : dx.IndexOffset, key))
             using (var reader = IndexReader.Create (dx, version, index))
             {
@@ -302,21 +301,23 @@ namespace GameRes.Formats.DxLib
                 return null;
             Decrypt (header, 0, header.Length, 4, key);
             return new DxHeader {
-                IndexSize  = LittleEndian.ToUInt32 (header, 0),
-                BaseOffset = LittleEndian.ToInt64 (header, 4),
+                IndexSize   = LittleEndian.ToUInt32 (header, 0),
+                BaseOffset  = LittleEndian.ToInt64 (header, 4),
                 IndexOffset = LittleEndian.ToInt64 (header, 0x0C),
-                FileTable  = (uint)LittleEndian.ToInt64 (header, 0x14),
-                DirTable   = (uint)LittleEndian.ToInt64 (header, 0x1C),
-                CodePage   = LittleEndian.ToInt32 (header, 0x24),
+                FileTable   = LittleEndian.ToInt64 (header, 0x14),
+                DirTable    = LittleEndian.ToInt64 (header, 0x1C),
+                CodePage    = LittleEndian.ToInt32 (header, 0x24),
             };
         }
 
         internal static void Decrypt (byte[] data, int index, int count, long offset, byte[] key)
         {
+            if (key == null || key.Length == 0)
+                return;
             int key_pos = (int)(offset % key.Length);
             for (int i = 0; i < count; ++i)
             {
-                data[index+i] ^= key[key_pos++];
+                data[index + i] ^= key[key_pos++];
                 if (key.Length == key_pos)
                     key_pos = 0;
             }
@@ -333,9 +334,9 @@ namespace GameRes.Formats.DxLib
     {
         public long BaseOffset;
         public long IndexOffset;
-        public uint IndexSize;
-        public uint FileTable;
-        public uint DirTable;
+        public long IndexSize;
+        public long FileTable;
+        public long DirTable;
         public int  CodePage;
     }
 
@@ -361,8 +362,10 @@ namespace GameRes.Formats.DxLib
         {
             if (version <= 4)
                 return new IndexReaderV2 (header, version, input);
-            else if (version >= 6)
+            else if (version >= 6 && version < 8)
                 return new IndexReaderV6 (header, version, input);
+            else if (version >= 8)
+                return new IndexReaderV8 (header, version, input);
             else
                 throw new InvalidFormatException ("Not supported DX archive version.");
         }
@@ -544,25 +547,26 @@ namespace GameRes.Formats.DxLib
         public EncryptedStream (Stream stream, long base_position, byte[] key, bool leave_open = false)
             : base (stream, leave_open)
         {
-            m_key = key;
-            m_base_pos = (int)(base_position % m_key.Length);
+            m_key = key ?? Array.Empty<byte>();
+            m_base_pos = m_key.Length != 0 ? (int)(base_position % m_key.Length) : 0;
         }
 
         public override int Read (byte[] buffer, int offset, int count)
         {
             var key_pos = m_base_pos + Position;
             int read = BaseStream.Read (buffer, offset, count);
-            if (read > 0)
-                DxOpener.Decrypt (buffer, offset, count, key_pos, m_key);
+            if (read > 0 && m_key.Length != 0)
+                DxOpener.Decrypt (buffer, offset, read, key_pos, m_key);
             return read;
         }
 
         public override int ReadByte ()
         {
-            int key_pos = (int)((m_base_pos + Position) % m_key.Length);
+            long pos = Position;
             int b = BaseStream.ReadByte();
-            if (-1 != b)
+            if (-1 != b && m_key.Length != 0)
             {
+                int key_pos = (int)((m_base_pos + pos) % m_key.Length);
                 b ^= m_key[key_pos];
             }
             return b;
@@ -570,21 +574,35 @@ namespace GameRes.Formats.DxLib
 
         public override void Write (byte[] buffer, int offset, int count)
         {
-            int key_pos = (int)((m_base_pos + Position) % m_key.Length);
-            byte[] write_buf = new byte[count];
-            for (int i = 0; i < count; ++i)
+            if (m_key.Length != 0)
             {
-                write_buf[i] = (byte)(buffer[offset+i] ^ m_key[key_pos++]);
-                if (m_key.Length == key_pos)
-                    key_pos = 0;
+                int key_pos = (int)((m_base_pos + Position) % m_key.Length);
+                byte[] write_buf = new byte[count];
+                for (int i = 0; i < count; ++i)
+                {
+                    write_buf[i] = (byte)(buffer[offset + i] ^ m_key[key_pos++]);
+                    if (m_key.Length == key_pos)
+                        key_pos = 0;
+                }
+                BaseStream.Write (write_buf, 0, count);
             }
-            BaseStream.Write (write_buf, 0, count);
+            else
+            {
+                BaseStream.Write (buffer, offset, count);
+            }
         }
 
         public override void WriteByte (byte value)
         {
-            int key_pos = (int)((m_base_pos + Position) % m_key.Length);
-            BaseStream.WriteByte ((byte)(value ^ m_key[key_pos]));
+            if (m_key.Length != 0)
+            {
+                int key_pos = (int)((m_base_pos + Position) % m_key.Length);
+                BaseStream.WriteByte ((byte)(value ^ m_key[key_pos]));
+            }
+            else
+            {
+                BaseStream.WriteByte (value);
+            }
         }
     }
 }

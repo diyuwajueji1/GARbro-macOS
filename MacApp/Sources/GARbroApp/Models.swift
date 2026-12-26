@@ -210,7 +210,13 @@ struct ParameterField: Codable, Identifiable, Hashable, Sendable {
     let maxValue: Int?
     let fileFilter: String?
     let linkedTargetKey: String?
+    let enabledWhenEmptyKey: String?
     let options: [ParameterOption]?
+
+    func isEnabled(in values: [String: String]) -> Bool {
+        guard let key = enabledWhenEmptyKey else { return true }
+        return values[key, default: ""].isEmpty
+    }
 }
 
 struct ParameterFormDescriptor: Codable, Identifiable, Sendable {
@@ -220,6 +226,14 @@ struct ParameterFormDescriptor: Codable, Identifiable, Sendable {
     let notice: String?
     let isCreation: Bool
     let fields: [ParameterField]
+
+    func submission(_ values: [String: String]) -> [String: String] {
+        var result = values
+        for field in fields where !field.isEnabled(in: values) {
+            result.removeValue(forKey: field.key)
+        }
+        return result
+    }
 }
 
 struct ActiveParameterPrompt: Identifiable, Sendable {

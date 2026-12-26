@@ -56,6 +56,7 @@ namespace GameRes.Formats.KiriKiri
         public ICrypt             Cipher { get; set; }
         public List<Xp3Segment> Segments { get { return m_segments; } }
         public uint                 Hash { get; set; }
+        public object              Extra { get; set; }
     }
 
     public class Xp3Options : ResourceOptions
@@ -85,6 +86,8 @@ namespace GameRes.Formats.KiriKiri
         public override uint     Signature { get { return 0x0d335058; } }
         public override bool  IsHierarchic { get { return true; } }
         public override bool      CanWrite { get { return true; } }
+
+        internal const int MaxNameLength = 0x100;
 
         public Xp3Opener ()
         {
@@ -146,6 +149,7 @@ namespace GameRes.Formats.KiriKiri
             using (var header = new BinaryReader (header_stream, Encoding.Unicode))
             using (var filename_map = new FilenameMap())
             {
+                Dictionary<string, HxEntry> hx_entry_info = null;
                 while (-1 != header.PeekChar())
                 {
                     uint entry_signature = header.ReadUInt32();
@@ -204,12 +208,11 @@ namespace GameRes.Formats.KiriKiri
                                 }
                                 if (filename_map.Count > 0)
                                     name = filename_map.Get (entry.Hash, name);
-                                if (name.Length > 0x100)
+                                if (name.Length > MaxNameLength)
                                 {
                                     goto NextEntry;
                                 }
                                 entry.Name = name;
-                                entry.Type = FormatCatalog.Instance.GetTypeFromName (name, ContainedFormats);
                                 entry.IsEncrypted = !(entry.Cipher is NoCrypt)
                                     && !(entry.Cipher.StartupTjsNotEncrypted && "startup.tjs" == name);
                                 break;
@@ -254,6 +257,34 @@ namespace GameRes.Formats.KiriKiri
                             {
                                 DeobfuscateEntry (entry);
                             }
+                            if (null != hx_entry_info)
+                            {
+                                if (hx_entry_info.TryGetValue (entry.Name, out HxEntry info))
+                                {
+                                    entry.Extra = info;
+
+                                    var sb = new StringBuilder ();
+                                    if (!string.IsNullOrEmpty (info.Path))
+                                    {
+                                        sb.Append (info.Path);
+                                        if (!info.Path.EndsWith ("/") && !info.Path.EndsWith ("\\"))
+                                            sb.Append ('/');
+                                    }
+                                    if (!string.IsNullOrEmpty (info.Name))
+                                    {
+                                        sb.Append (info.Name);
+                                        if (sb.Length > 0)
+                                            entry.Name = sb.ToString ();
+                                    }
+                                    else
+                                    {
+                                        sb.Append (entry.Name);
+                                        if (sb.Length > 0)
+                                            entry.Name = sb.ToString ();
+                                    }
+                                }
+                            }
+                            entry.Type = FormatCatalog.Instance.GetTypeFromName (entry.Name, ContainedFormats);
                             dir.Add (entry);
                         }
                     }
@@ -270,6 +301,25 @@ namespace GameRes.Formats.KiriKiri
                                 var crypt = crypt_algorithm.Value as SenrenCxCrypt;
                                 crypt.ReadYuzNames (yuz, filename_map);
                             }
+                        }
+                    }
+                    else if (0x34767848 == entry_signature) // "Hxv4"
+                    {
+                        if (entry_size >= 0x0E && crypt_algorithm.Value is HxCrypt)
+                        {
+                            try
+                            {
+                                var offset = header.ReadInt64 () + base_offset;
+                                var size = header.ReadUInt32 ();
+                                var flags = header.ReadUInt16 ();
+                                if (offset >= 0 && offset + size <= file.MaxOffset)
+                                {
+                                    var hx = file.View.ReadBytes (offset, size);
+                                    var crypt = crypt_algorithm.Value as HxCrypt;
+                                    hx_entry_info = crypt.ReadIndex (Path.GetFileName (file.Name), hx);
+                                }
+                            }
+                            catch (Exception) { /* ignore parse error */ }
                         }
                     }
                     else if (entry_size > 7)
@@ -404,6 +454,28 @@ NextEntry:
             return algorithm;
         }
 
+        // Some readers inherit the base stub. Others override a writable parent
+        // with a read-only implementation. Check the actual owner of the method.
+        internal static bool CanWriteScheme (ICrypt scheme)
+        {
+            if (scheme is CxEncryption cx && !cx.HasEmbeddedControlBlock)
+                return false;
+            // The standard XP3 name writer cannot round-trip Rhapsody's filename layout.
+            if (scheme is RhapsodyCrypt)
+                return false;
+            var owner = scheme?.GetType().GetMethod (nameof (ICrypt.Encrypt))?.DeclaringType;
+            return owner != null && owner != typeof (ICrypt) && owner != typeof (ChainReactionCrypt)
+                && owner != typeof (HxCrypt) && owner != typeof (HxCryptLite);
+        }
+
+        static void WriteName (BinaryWriter writer, string name)
+        {
+            // XP3 counts UTF-16 code units. Encode the whole string so surrogate
+            // pairs are kept together, without a BOM or a .NET string prefix.
+            writer.Write ((short)name.Length);
+            writer.Write (Encoding.Unicode.GetBytes (name));
+        }
+
         static uint GetFileCheckSum (Stream src)
         {
             // compute file checksum via adler32.
@@ -425,6 +497,8 @@ NextEntry:
             var xp3_options = GetOptions<Xp3Options> (options);
 
             ICrypt scheme = xp3_options.Scheme;
+            if (!CanWriteScheme (scheme))
+                throw new NotSupportedException ("This XP3 scheme is read-only. Choose a writable scheme.");
             bool compress_index = xp3_options.CompressIndex;
             bool compress_contents = xp3_options.CompressContents;
             bool retain_dirs = xp3_options.RetainDirs;
@@ -434,7 +508,7 @@ NextEntry:
             using (var writer = new BinaryWriter (output, Encoding.ASCII, true))
             {
                 writer.Write (s_xp3_header);
-                if (2 == xp3_options.Version)
+                if (2 == xp3_options.Version || 3 == xp3_options.Version)
                 {
                     writer.Write ((long)0x17);
                     writer.Write ((int)1);
@@ -445,7 +519,7 @@ NextEntry:
                 writer.BaseStream.Seek (8, SeekOrigin.Current);
 
                 int callback_count = 0;
-                var used_names = new HashSet<string>();
+                var used_names = new HashSet<string> (StringComparer.Ordinal);
                 var dir = new List<Xp3Entry>();
                 long current_offset = writer.BaseStream.Position;
                 foreach (var entry in list)
@@ -458,9 +532,15 @@ NextEntry:
                         name = Path.GetFileName (name);
                     else
                         name = name.Replace (@"\", "/");
-                    if (!used_names.Add (name))
+                    if (name.Length > MaxNameLength)
+                        throw new InvalidDataException ($"XP3 paths cannot exceed {MaxNameLength} UTF-16 code units. Shorten this path: {name}");
+                    // Version 3 indexes a lowercased path, even on case-sensitive volumes.
+                    string index_name = xp3_options.Version == 3 ? name.ToLowerInvariant() : name;
+                    if (!used_names.Add (index_name))
                         throw new InvalidDataException ("Duplicate XP3 entry: " + name
-                            + ". Retain folder structure or rename the source files.");
+                            + (xp3_options.Version == 3
+                                ? ". XP3 v3 ignores case. Retain folder structure, rename the files or use version 2."
+                                : ". Retain folder structure or rename the source files."));
 
                     var xp3entry = new Xp3Entry {
                         Name            = name,
@@ -491,21 +571,43 @@ NextEntry:
                         callback (callback_count++, null, arcStrings.MsgWritingIndex);
 
                     long dir_pos = 0;
+                    if (3 == xp3_options.Version)
+                    {
+                        foreach (var entry in dir)
+                        {
+                            header.Write ((uint)0x6e666e68); // "hnfn"
+                            header.Write ((long)(4+2+entry.Name.Length*2));
+                            header.Write ((uint)entry.Hash);
+                            WriteName (header, entry.Name);
+                        }
+                        dir_pos = header.BaseStream.Position;
+                    }
                     foreach (var entry in dir)
                     {
+                        var entry_name = entry.Name;
+                        if (3 == xp3_options.Version)
+                        {
+                            using (var md5 = MD5.Create())
+                            {
+                                var text_bytes = Encoding.Unicode.GetBytes (entry.Name.ToLowerInvariant());
+                                var hash = md5.ComputeHash (text_bytes);
+                                var sb = new StringBuilder (32);
+                                for (int i = 0; i < hash.Length; ++i)
+                                    sb.AppendFormat ("{0:x2}", hash[i]);
+                                entry_name = sb.ToString();
+                            }
+                        }
                         header.BaseStream.Position = dir_pos;
                         header.Write ((uint)0x656c6946); // "File"
                         long header_size_pos = header.BaseStream.Position;
                         header.Write ((long)0);
                         header.Write ((uint)0x6f666e69); // "info"
-                        header.Write ((long)(4+8+8+2 + entry.Name.Length*2));
+                        header.Write ((long)(4+8+8+2 + entry_name.Length*2));
                         header.Write ((uint)(use_encryption ? 0x80000000 : 0));
                         header.Write ((long)entry.UnpackedSize);
                         header.Write ((long)entry.Size);
 
-                        header.Write ((short)entry.Name.Length);
-                        foreach (char c in entry.Name)
-                            header.Write (c);
+                        WriteName (header, entry_name);
 
                         header.Write ((uint)0x6d676573); // "segm"
                         header.Write ((long)0x1c);

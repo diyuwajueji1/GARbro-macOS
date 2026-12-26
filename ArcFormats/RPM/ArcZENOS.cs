@@ -42,12 +42,12 @@ namespace GameRes.Formats.Rpm
             if (!IsSaneCount (count) || 4 + count * 0x1C >= file.MaxOffset)
                 return null;
 
-            var index_reader = new ArcIndexReader (file, count, true);
-//            var scheme = new EncryptionScheme ("haku", 0x10);
+            var index_reader = new ArcIndexReader (file, count);
+//            var scheme = new EncryptionScheme ("haku", 0x10, 4);
             var scheme = index_reader.GuessScheme (4, new int[] { 0x10 });
             if (null == scheme)
                 return null;
-            var dir = index_reader.ReadIndex (4, scheme);
+            var dir = index_reader.ReadIndex (scheme, true);
             if (null == dir)
                 return null;
             return new ArcFile (file, this, dir);

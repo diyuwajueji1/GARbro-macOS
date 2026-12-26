@@ -17,6 +17,7 @@
     <PackageReference Include="K4os.Compression.LZ4" Version="1.3.10" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <PackageReference Include="NVorbis" Version="0.10.5" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.5" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MacCompat\GameRes.MacCompat.csproj" />
@@ -860,11 +861,13 @@
     <Compile Include="Artemis/ImageNekoPNG.cs" />
     <Compile Include="CatSystem/ArcPidaV1.cs" />
     <Compile Include="CatSystem/ArcZT.cs" />
+    <Compile Include="Cyberworks/ArcDATA.cs" />
     <Compile Include="Cyberworks/ImageDATA.cs" />
     <Compile Include="DeepBlue/ArcAC.cs" />
     <Compile Include="DigitalWorks/ArcPACPS2.cs" />
     <Compile Include="DigitalWorks/ArcPACsingle.cs" />
     <Compile Include="DigitalWorks/ImageTM2arc.cs" />
+    <Compile Include="DxLib/HuffmanDecoder.cs" />
     <Compile Include="Edoire/ArcARC.cs" />
     <Compile Include="FC01/ArcSCXA.cs" />
     <Compile Include="FrontierWorks/ArcPCARC.cs" />
@@ -885,6 +888,8 @@
     <Compile Include="Kid/ImageLBG.cs" />
     <Compile Include="Kid/ImageSPC.cs" />
     <Compile Include="KiriKiri/ArcTLG.cs" />
+    <Compile Include="KiriKiri/HxCrypt.cs" />
+    <Compile Include="KiriKiri/HxCryptLite.cs" />
     <Compile Include="Kitsunemimi/ArcPAK.cs" />
     <Compile Include="Leaf/ArcSDAT.cs" />
     <Compile Include="Leaf/ImageLFB.cs" />
@@ -906,6 +911,7 @@
     <Compile Include="Psp/ArcGim.cs" />
     <Compile Include="QoiCodec.cs" />
     <Compile Include="RealLive/ArcPCK.cs" />
+    <Compile Include="RealLive/ArcSCENE.cs" />
     <Compile Include="Sas5/ArcGAR.cs" />
     <Compile Include="Scoop/ArcAPG.cs" />
     <Compile Include="Silky/ImageMMO.cs" />
@@ -913,6 +919,9 @@
     <Compile Include="Sviu/ImageKBP.cs" />
     <Compile Include="Sviu/VideoMOV.cs" />
     <Compile Include="YuRis/ImageYDG.cs" />
+    <Compile Include="aNCHOR/ArcFPD.cs" />
+    <Compile Include="aNCHOR/AudioFCD.cs" />
+    <Compile Include="aNCHOR/Blowfish.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Abogado/keytable.dat" LogicalName="GameRes.Formats.Abogado.keytable.dat" />

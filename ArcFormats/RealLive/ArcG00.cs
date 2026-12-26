@@ -32,7 +32,7 @@ using System.Windows.Media;
 
 namespace GameRes.Formats.RealLive
 {
-    internal class G00Entry : PackedEntry
+    internal class G00Entry : Entry
     {
         public override string Type { get { return "image"; } }
         public int  X;
@@ -63,12 +63,12 @@ namespace GameRes.Formats.RealLive
 
         public G00Opener ()
         {
-            Extensions = new string[] { "g00" };
+            Extensions = new string[] { "g00", "g01" };
         }
 
         public override ArcFile TryOpen (ArcView file)
         {
-            if (!file.Name.HasExtension (".g00"))
+            if (!file.Name.HasExtension (".g00") && !file.Name.HasExtension (".g01"))
                 return null;
             if (file.View.ReadByte (0) != 2)
                 return null;
@@ -76,8 +76,10 @@ namespace GameRes.Formats.RealLive
             uint height = file.View.ReadUInt16 (3);
             if (0 == width || width > 0x8000 || 0 == height || height > 0x8000)
                 return null;
-            int count = file.View.ReadInt16 (5);
-            if (count <= 1 || count > 0x1000)
+            int count;
+            using (var header = file.CreateStream())
+                count = G00Format.ReadTileCount (header);
+            if (count <= 1)
                 return null;
             var base_name = Path.GetFileNameWithoutExtension (file.Name);
 
@@ -104,7 +106,7 @@ namespace GameRes.Formats.RealLive
                 for (int i = 0; i < count; ++i)
                 {
                     dir[i].Offset = input.ReadUInt32();
-                    dir[i].Size   = input.ReadUInt32();
+                    dir[i].Size = G00Format.ReadTileLength (input, dir[i].Offset, count);
                 }
             }
             dir = dir.Where (e => e.Size != 0).ToList();
@@ -142,36 +144,8 @@ namespace GameRes.Formats.RealLive
         protected override ImageData GetImageData ()
         {
             m_input.Position = g00ent.Offset;
-            int tile_type = m_input.ReadUInt16();
-            int count = m_input.ReadUInt16();
-            if (tile_type != 1)
-                throw new InvalidFormatException();
-            m_input.Seek (0x70, SeekOrigin.Current);
-            int dst_stride = (int)Info.Width * 4;
-            var pixels = new byte[(int)Info.Height * dst_stride];
-            for (int i = 0; i < count; ++i)
-            {
-                int tile_x = m_input.ReadUInt16();
-                int tile_y = m_input.ReadUInt16();
-                m_input.ReadInt16();
-                int tile_width = m_input.ReadUInt16();
-                int tile_height = m_input.ReadUInt16();
-                m_input.Seek (0x52, SeekOrigin.Current);
-
-                tile_x += g00ent.X;
-                tile_y += g00ent.Y;
-                if (tile_x + tile_width  > Info.Width ||
-                    tile_y + tile_height > Info.Height)
-                    throw new InvalidFormatException();
-                int dst = tile_y * dst_stride + tile_x * 4;
-                int tile_stride = tile_width * 4;
-                for (int row = 0; row < tile_height; ++row)
-                {
-                    m_input.Read (pixels, dst, tile_stride);
-                    dst += dst_stride;
-                }
-            }
-            return ImageData.Create (Info, PixelFormats.Bgra32, null, pixels, dst_stride);
+            var pixels = G00Reader.ReadFrame (m_input, g00ent.Size, g00ent.X, g00ent.Y, Info.iWidth, Info.iHeight);
+            return ImageData.Create (Info, PixelFormats.Bgra32, null, pixels, Info.iWidth * 4);
         }
     }
 }

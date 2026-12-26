@@ -23,7 +23,8 @@ The following third-party components exist inside the upstream GARbro source tre
 | `ArcFormats/Kid/ImageKLZ.cs` | MIT | Adapted from [PS2-Visual-Novel-Tool](https://github.com/punk7890/PS2-Visual-Novel-Tool/tree/ac5602fbf13d15ce1bfaa27dc2263373cfebc0e5), [© 2024 punk7890](LICENSES/punk7890.txt). |
 | `ArcFormats/Enigma/ApultraDecoder.cs` | Zlib | C# adaptation of [apultra expand.c](https://github.com/emmanuel-marty/apultra/blob/8f340057d7402c10da3d9c76c599f9ab83b8a22d/src/expand.c), © 2019 Emmanuel Marty. Supports independent blocks in standalone EVB files. |
 | `ArcFormats/Entergram/QuickLZ.cs` | GPL-2.0-only (chosen from GPL versions 1, 2 and 3) | Adapted from [QuickLZ 1.5.0 for C#](https://github.com/robottwo/quicklz/blob/29e9d46fe39e052220626f321814545468f1d8b5/csharp/QuickLZ.cs), © 2006–2011 Lasse Mikkel Reinhold. Non-streaming levels 1 and 3. |
-| `ArcFormats/Blowfish.cs` | **GPL-2.0-only** | Copyright (c) 2007 Novell, Inc. (Author: Russ Young; based on Bruce Schneier's Blowfish algorithm). Triggers `GPL-2.0-only` for the combined work. |
+| `ArcFormats/Blowfish.cs`, `ArcFormats/aNCHOR/Blowfish.cs` | **GPL-2.0-only** | Copyright (c) 2007 Novell, Inc. (Author: Russ Young; based on Bruce Schneier's Blowfish algorithm). Triggers `GPL-2.0-only` for the combined work. |
+| `ArcFormats/DxLib/HuffmanDecoder.cs` | MIT | Copyright (C) 2017 morkt, Copyright (C) 2024 MrSoup678 (based on `Huffman.cpp` by Takumi Yamada). |
 | `ArcFormats/KogadoCocotte.cs` | **GPL-2.0** | Original code by juicy.gt (`あんたいとるどどきゅめんと`), C# port by mørkt. |
 | `ArcFormats/Camellia.cs` | BSD-2-Clause | Copyright (c) 2006 NTT (Nippon Telegraph and Telephone Corporation). |
 | `ArcFormats/AZSys/FastMersenneTwister.cs` | BSD-3-Clause | Copyright (C) 2006–2013 Mutsuo Saito, Makoto Matsumoto, Hiroshima University, and The University of Tokyo. |
@@ -63,7 +64,7 @@ The app includes license texts in `Contents/Resources/engine/Licenses`. The CLI 
 | `NLayer` | MIT | Pure C# MPEG Layer 1/2/3 (MP3) decoding |
 | `Concentus` (1.1.7) | BSD-3-Clause | Opus decoding (`ArcExtra`) |
 | `Concentus.Oggfile` (1.0.4) | MIT | Ogg container support for Opus |
-| `ZstdSharp.Port` (0.8.5) | MIT | Pure C# Zstandard decompression for SakanaGL archives (`ArcExtra`) |
+| `ZstdSharp.Port` (0.8.5) | MIT | Pure C# Zstandard decompression for NeXAS PAC and SakanaGL archives |
 
 ### Omitted Windows-Only Upstream Experimental Handlers
 

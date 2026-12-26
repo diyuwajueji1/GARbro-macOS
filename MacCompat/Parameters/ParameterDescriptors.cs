@@ -42,6 +42,8 @@ namespace GameRes.MacCompat.Parameters
         /// (or mapped value) into the target field key (e.g., Game Title ComboBox -> Password TextBox).
         /// </summary>
         public string LinkedTargetKey { get; set; }
+        // A manual input is inactive when the user chooses a named preset.
+        public string EnabledWhenEmptyKey { get; set; }
         public List<ParameterOption> Options { get; set; }
     }
 

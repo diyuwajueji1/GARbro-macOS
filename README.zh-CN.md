@@ -8,7 +8,7 @@ GARbro for macOS 是 [morkt/GARbro](https://github.com/morkt/GARbro) 的非官�
 
 支持搭载 Apple 芯片（arm64）且运行 macOS 14 或更高版本的 Mac。[自动化测试](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml)在 macOS 15 上运行，macOS 14 尚未实测。
 
-当前正式版为 [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/latest)。如需试用跨包搜索、MCP 服务和新增格式，请下载 [v1.1.0 Beta 1 测试版](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.1.0-beta.1)。DMG 和独立命令行工具均已包含 .NET 运行时。
+[下载 v1.1.0 正式版](https://github.com/diyuwajueji1/GARbro-macOS/releases/latest)。DMG 和独立命令行工具均已包含 .NET 运行时。
 
 | 文件 | 安装方式 |
 | --- | --- |
@@ -28,16 +28,18 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 
 ## 格式支持
 
-1.1.0 Beta 1 从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了 52 个资源包处理器和 36 个图像解码器。macOS 版现有 649 个资源包处理器，其中 21 个支持创建资源包。
+1.1.0 从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了新的资源包处理器和图像解码器。现有 653 个资源包处理器，其中 21 个支持创建资源包。
 
 | 格式 | macOS 版支持情况 |
 | --- | --- |
 | Electron ASAR、HuneX HFA、NEKO WORKs EXFS | 可浏览和提取。ASAR 会跳过链接和存放在包外的文件。 |
 | Entergram PAC、独立 EVB 文件 | 可浏览和提取。PAC 支持非流式 QuickLZ 1 级和 3 级压缩。 |
+| NeXAS PAC | 支持模式 7，按条目读取未压缩数据或解压 Zstandard 数据。 |
+| RealLive | 支持单条语音的 OVK 包，可预览 G00、G01 图片并浏览多帧图像。 |
 | Leaf PAK | 可读取和创建 `PAK/LAC`、`PAK/KCAP`。两种格式都只保留文件名，不保留目录层级。 |
 | PlayStation TIM、KTX、YU-RIS YDG | 可预览和转换。PS2 的 TIM2 图片可以在“格式与设置”中调整透明通道。 |
 
-本版使用 [GARbro-Mod 的 `Formats.dat`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources)，包含 1,235 条游戏文件名映射。macOS 版可加载 78 组格式配置中的 72 组，另有 39 个依赖未移植插件的选项会自动隐藏。原版和 Mod 版参数库都标为 v148，可在“格式与设置”中查看来源，也可运行 `garbro-cli status` 查看加载情况。
+macOS 版使用 [GARbro-Mod 的 `Formats.dat`](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656/ArcFormats/Resources)，包含 1,235 条游戏文件名映射。1.1.0 可加载全部 78 组格式配置。原版和 Mod 版参数库都标为 v148，可在“格式与设置”中查看来源，也可运行 `garbro-cli status` 查看加载情况。
 
 运行 `garbro-cli formats` 可查看当前安装版本的完整列表。[原版格式列表](https://morkt.github.io/GARbro/supported.html)适用于 Windows 版。不同游戏即使使用同一扩展名，资源包结构也可能不同。
 
@@ -92,7 +94,11 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 `--filter '*.ks'` 和 `--filter='*.ks'` 等效。也可以重复指定 `--entry` 按路径提取。两种选项不能混用。包内同一路径出现多次时，`--entry` 会提取所有同名条目。
 
-`create` 仅在写入成功后替换目标资源包。操作取消或写入失败时保留原文件。创建 XP3 时，如果不同目录中有同名文件，请保留目录结构。
+`create` 仅在写入成功后替换目标资源包。操作取消或写入失败时保留原文件。运行 `garbro-cli params XP3` 查看读取方案，加上 `--creation` 查看写入方案。创建菜单会排除依赖外部游戏插件或使用特殊文件名格式且无法正确写入的方案。
+
+XP3 包内路径最长为 256 个 UTF-16 代码单元，包含目录名。版本 3 将仅大小写不同的路径视为同名。不同目录中有同名文件时，请保留目录结构。如果路径仍有冲突，请重命名文件或使用版本 2。
+
+打开 DxLib 8 资源包时，可选择预设或手动输入密码。手动输入的密码和文件名按包内指定的编码处理。编码缺失或不受支持时使用 CP932。命令行查询参数和搜索格式时仍可使用旧标识 `BIN/DXLIB`，结果统一显示为 `DXA8`。
 
 通过 `--server` 使用 JSON-RPC 时，`extract` 请求须包含当前目录列表返回的 `sessionId`。省略 `entries` 表示提取整个目录，传入空数组表示不提取任何文件。对于带有 `selectionKey` 的条目，预览、打开和提取时请用该值代替 `name`。刷新后需重新获取列表中的标识。
 
@@ -104,7 +110,7 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 ## 构建与测试
 
-构建需要 Xcode 命令行工具、Swift 5.10 或更高版本、Python 3 和 .NET 10 SDK。构建脚本优先使用仓库内的 `.dotnet/dotnet`，随后查找 `PATH` 中的 `dotnet`。也可通过 `DOTNET_BIN` 指定可执行文件路径。
+构建需要 Xcode 命令行工具、Swift 5.10 或更高版本、Python 3.9 或更高版本和 .NET 10 SDK。构建脚本优先使用仓库内的 `.dotnet/dotnet`，随后查找 `PATH` 中的 `dotnet`。也可通过 `DOTNET_BIN` 指定可执行文件路径。
 
 ```sh
 ./scripts/build-macos.sh

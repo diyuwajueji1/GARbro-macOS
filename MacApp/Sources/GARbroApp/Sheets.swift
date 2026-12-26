@@ -26,9 +26,9 @@ private struct ParameterChoices {
         }
     }
 
-    func needsSelection(_ fields: [ParameterField]) -> Bool {
+    func needsSelection(_ fields: [ParameterField], values: [String: String]) -> Bool {
         fields.contains { field in
-            guard !query(field.key).isEmpty else { return false }
+            guard field.isEnabled(in: values), !query(field.key).isEmpty else { return false }
             guard let choice = selected[field.key] else { return true }
             return !shown(field).contains(choice)
         }
@@ -65,6 +65,7 @@ struct ParameterPromptSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(prompt.form.fields) { field in
                         ParameterFieldEditor(field: field, values: $values, choices: $choices)
+                            .disabled(!field.isEnabled(in: values))
                     }
                 }
                 .padding(.vertical, 4)
@@ -74,7 +75,7 @@ struct ParameterPromptSheet: View {
             Divider()
 
             HStack {
-                if choices.needsSelection(prompt.form.fields) {
+                if choices.needsSelection(prompt.form.fields, values: values) {
                     Text("Choose a result or clear the filter.").font(.callout)
                 }
                 Spacer()
@@ -84,10 +85,10 @@ struct ParameterPromptSheet: View {
                 .keyboardShortcut(.cancelAction)
 
                 Button("Continue") {
-                    guard !choices.needsSelection(prompt.form.fields) else { return }
-                    onSubmit(true, values)
+                    guard !choices.needsSelection(prompt.form.fields, values: values) else { return }
+                    onSubmit(true, prompt.form.submission(values))
                 }
-                .disabled(choices.needsSelection(prompt.form.fields))
+                .disabled(choices.needsSelection(prompt.form.fields, values: values))
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
@@ -194,10 +195,12 @@ private struct ParameterFieldEditor: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
 
             case "password":
+                Text(localized(field.label)).font(.subheadline.weight(.medium))
                 SecureField(localized(field.label), text: Binding(
                     get: { values[field.key] ?? "" },
                     set: { values[field.key] = $0 }
                 ))
+                .textFieldStyle(.roundedBorder)
 
             default:
                 Text(localized(field.label)).font(.subheadline.weight(.medium))
@@ -227,7 +230,7 @@ private struct ParameterFieldEditor: View {
             if let option = choices.selected[field.key] {
                 return shown.contains(option) ? option : nil
             }
-            guard !choices.needsSelection([field]) else { return nil }
+            guard !choices.needsSelection([field], values: values) else { return nil }
             let value = values[field.key] ?? field.defaultValue ?? ""
             return shown.first { $0.value == value }
                 ?? (value.isEmpty ? shown.first { $0.value == "no encryption" } : nil)
@@ -520,13 +523,13 @@ struct CreateArchiveSheet: View {
             if let error = loadError {
                 Text(error).lineLimit(3).textSelection(.enabled)
             }
-            if choices.needsSelection(creationForm?.fields ?? []) {
+            if choices.needsSelection(creationForm?.fields ?? [], values: optionValues) {
                 Text("Choose a result or clear the filter in Format Options.").font(.callout)
             }
             OperationFooter(vm: vm, title: "Create Archive", running: running,
                             enabled: destination(outputArchivePath).hasPrefix("/") && !inputPaths.isEmpty
                                 && creationForm?.formatTag == selectedFormatTag
-                                && !choices.needsSelection(creationForm?.fields ?? []),
+                                && !choices.needsSelection(creationForm?.fields ?? [], values: optionValues),
                             result: $result, start: create)
         }
         .padding(20).frame(width: 570).interactiveDismissDisabled(running)
@@ -583,6 +586,7 @@ struct CreateArchiveSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(form.fields) { field in
                         ParameterFieldEditor(field: field, values: $optionValues, choices: $choices)
+                            .disabled(!field.isEnabled(in: optionValues))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
             }
@@ -597,7 +601,7 @@ struct CreateArchiveSheet: View {
         let path = destination(outputArchivePath)
         guard !running, result == nil, path.hasPrefix("/"), !inputPaths.isEmpty,
               let form = creationForm, form.formatTag == selectedFormatTag,
-              !choices.needsSelection(form.fields) else { return }
+              !choices.needsSelection(form.fields, values: optionValues) else { return }
         if FileManager.default.fileExists(atPath: path) {
             let alert = NSAlert()
             alert.messageText = localized("Replace the existing archive?")
@@ -609,7 +613,7 @@ struct CreateArchiveSheet: View {
         running = true
         Task {
             if let summary = await vm.runCreateArchive(outputPath: path, formatTag: selectedFormatTag,
-                                                       inputs: inputPaths, options: optionValues) {
+                                                       inputs: inputPaths, options: form.submission(optionValues)) {
                 result = OperationResult(message: summary.count == 1 ? localized("Created archive with 1 file") :
                                          String(format: localized("Created archive with %d files"), summary.count),
                                          output: summary.outputPath)

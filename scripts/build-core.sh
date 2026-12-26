@@ -34,11 +34,12 @@ if [[ "$MODE" == "publish" ]]; then
     mkdir -p "$ROOT_DIR/dist"
     STAGE="$(mktemp -d "$ROOT_DIR/dist/.engine-XXXXXX")"
     trap 'rm -rf "$STAGE"' EXIT
-    # Reusing a normal build's obj files can embed absolute PDB paths in shipped DLLs.
+    # Isolate both obj and bin. Project references can otherwise copy stale PDBs from a local build.
     "$DOTNET_BIN" publish "$ENGINE_PROJ" \
         -c "$CONFIG" \
         -r "$RID" \
         --self-contained true \
+        -p:BaseOutputPath=bin/publish/ \
         -p:IntermediateOutputPath="obj/publish/$CONFIG/$RID/" \
         -p:DebugSymbols=false -p:DebugType=None \
         -p:PublishSingleFile=false \

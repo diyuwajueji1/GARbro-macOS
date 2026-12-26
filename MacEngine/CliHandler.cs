@@ -29,14 +29,21 @@ namespace GARbro.MacEngine
                 return 0;
             }
 
-            using var engine = new EngineCore();
             string cmd = args[0].ToLowerInvariant();
-            var rest = args.Skip(1).ToArray();
+            Arguments rest;
+            try
+            {
+                rest = new Arguments(cmd, args);
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                return 2;
+            }
 
             try
             {
-                foreach (string flag in ValueFlags)
-                    if (rest.LastOrDefault() == flag) throw new ArgumentException($"Missing value for {flag}");
+                using var engine = new EngineCore();
                 return cmd switch
                 {
                     "status" => RunStatus(engine, rest),
@@ -65,7 +72,7 @@ namespace GARbro.MacEngine
             return 2;
         }
 
-        private static int RunStatus(EngineCore engine, string[] args)
+        private static int RunStatus(EngineCore engine, Arguments args)
         {
             bool asJson = args.Contains("--json");
             if (asJson)
@@ -85,10 +92,10 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunFormats(EngineCore engine, string[] args)
+        private static int RunFormats(EngineCore engine, Arguments args)
         {
-            string typeFilter = GetOptionValue(args, "--type");
-            string search = GetOptionValue(args, "--search");
+            string typeFilter = args.Get("--type");
+            string search = args.Get("--search");
             bool writableOnly = args.Contains("--writable");
             bool asJson = args.Contains("--json");
 
@@ -108,11 +115,11 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunList(EngineCore engine, string[] args)
+        private static int RunList(EngineCore engine, Arguments args)
         {
             ApplyCliParameters(engine, args);
             bool asJson = args.Contains("--json");
-            string archive = GetPositional(args, 0);
+            string archive = args.Positionals.FirstOrDefault();
             if (string.IsNullOrEmpty(archive))
             {
                 Console.Error.WriteLine("Usage: garbro-cli list <archive> [--scheme NAME] [--password PW] [--option k=v] [--json]");
@@ -158,22 +165,22 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunExtract(EngineCore engine, string[] args)
+        private static int RunExtract(EngineCore engine, Arguments args)
         {
             ApplyCliParameters(engine, args);
-            string archive = GetPositional(args, 0);
-            string outDir = GetOptionValue(args, "-o") ?? GetOptionValue(args, "--output");
-            string convertImg = GetOptionValue(args, "--convert-image");
-            string convertAud = GetOptionValue(args, "--convert-audio");
-            string filter = GetOptionValue(args, "--filter");
+            string archive = args.Positionals.FirstOrDefault();
+            string outDir = args.Get("--output");
+            string convertImg = args.Get("--convert-image");
+            string convertAud = args.Get("--convert-audio");
+            string filter = args.Get("--filter");
             bool flat = args.Contains("--flat");
-            bool overwrite = args.Contains("--overwrite") && !args.Contains("--no-overwrite");
+            bool overwrite = args.Contains("--overwrite");
             bool asJson = args.Contains("--json");
-            var specificEntries = GetMultiOptionValues(args, "--entry");
+            var specificEntries = args.Entries;
 
             if (string.IsNullOrEmpty(archive))
             {
-                Console.Error.WriteLine("Usage: garbro-cli extract <archive> -o <outdir> [--entry NAME]... [--filter GLOB] [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV|OGG]");
+                Console.Error.WriteLine("Usage: garbro-cli extract <archive> [-o <outdir>] [--entry NAME [--entry NAME ...] | --filter GLOB] [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV|OGG]");
                 return 2;
             }
             if (string.IsNullOrEmpty(outDir))
@@ -184,16 +191,6 @@ namespace GARbro.MacEngine
             }
 
             outDir = Path.GetFullPath(outDir);
-            if (args.Contains("--convert-audio") && string.IsNullOrWhiteSpace(convertAud))
-                throw new ArgumentException("--convert-audio requires an audio format.");
-            if (args.Contains("--convert-image") && string.IsNullOrWhiteSpace(convertImg))
-                throw new ArgumentException("--convert-image requires an image format.");
-            if (args.Contains("--filter") && string.IsNullOrWhiteSpace(filter))
-                throw new ArgumentException("--filter requires a non-empty pattern.");
-            if (args.Contains("--entry") && specificEntries.Count == 0)
-                throw new ArgumentException("--entry requires a name.");
-            if (specificEntries.Count > 0 && filter != null)
-                throw new ArgumentException("Specify either --entry or --filter.");
             var listing = engine.NavigateToPath(archive);
             if (!listing.IsVirtual) throw new ArgumentException("Expected an archive file.");
 
@@ -234,12 +231,12 @@ namespace GARbro.MacEngine
             return summary.Failed > 0 ? 1 : 0;
         }
 
-        private static int RunConvert(EngineCore engine, string[] args)
+        private static int RunConvert(EngineCore engine, Arguments args)
         {
             ApplyCliParameters(engine, args);
-            string input = GetPositional(args, 0);
-            string output = GetOptionValue(args, "-o") ?? GetOptionValue(args, "--output");
-            string format = GetOptionValue(args, "--format") ?? GetOptionValue(args, "-f");
+            string input = args.Positionals.FirstOrDefault();
+            string output = args.Get("--output");
+            string format = args.Get("--format");
 
             if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(output))
             {
@@ -254,12 +251,12 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunCreate(EngineCore engine, string[] args)
+        private static int RunCreate(EngineCore engine, Arguments args)
         {
-            string outArc = GetPositional(args, 0);
-            string format = GetOptionValue(args, "--format") ?? GetOptionValue(args, "-f");
-            var inputs = GetPositionals(args).Skip(1).ToList();
-            var opts = ParseKeyValueOptions(args);
+            string outArc = args.Positionals.FirstOrDefault();
+            string format = args.Get("--format");
+            var inputs = args.Positionals.Skip(1).ToList();
+            var opts = args.FormatOptions;
 
             if (string.IsNullOrEmpty(outArc) || string.IsNullOrEmpty(format) || inputs.Count == 0)
             {
@@ -276,10 +273,10 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunInfo(EngineCore engine, string[] args)
+        private static int RunInfo(EngineCore engine, Arguments args)
         {
             ApplyCliParameters(engine, args);
-            string target = GetPositional(args, 0);
+            string target = args.Positionals.FirstOrDefault();
             bool asJson = args.Contains("--json");
             if (string.IsNullOrEmpty(target))
             {
@@ -292,9 +289,11 @@ namespace GARbro.MacEngine
             if (!string.IsNullOrEmpty(dir))
                 VFS.Top.CurrentDirectory = dir;
 
-            var preview = engine.PreviewEntry(full);
+            var preview = engine.PreviewEntry(full, "auto");
             if (asJson)
             {
+                // The engine removes its temporary preview files when this command exits.
+                preview.FilePath = null;
                 Console.WriteLine(JsonSerializer.Serialize(preview, JsonOpts));
             }
             else
@@ -310,9 +309,9 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunParams(EngineCore engine, string[] args)
+        private static int RunParams(EngineCore engine, Arguments args)
         {
-            string tag = GetPositional(args, 0);
+            string tag = args.Positionals.FirstOrDefault();
             bool creation = args.Contains("--creation");
             if (string.IsNullOrEmpty(tag))
             {
@@ -333,12 +332,16 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static int RunSettings(EngineCore engine, string[] args)
+        private static int RunSettings(EngineCore engine, Arguments args)
         {
-            if (args.Length >= 3 && args[0] == "set")
+            var fields = args.Positionals;
+            if (fields.Count == 3)
             {
-                bool ok = engine.SetSetting(args[1], args[2]);
-                Console.WriteLine(ok ? $"Updated {args[1]} = {args[2]}" : $"Setting not found: {args[1]}");
+                bool ok = engine.SetSetting(fields[1], fields[2]);
+                if (args.Contains("--json"))
+                    Console.WriteLine(JsonSerializer.Serialize(new { name = fields[1], value = fields[2], updated = ok }, JsonOpts));
+                else
+                    Console.WriteLine(ok ? $"Updated {fields[1]} = {fields[2]}" : $"Setting not found: {fields[1]}");
                 return ok ? 0 : 1;
             }
             var settings = engine.GetSettings();
@@ -350,11 +353,11 @@ namespace GARbro.MacEngine
             return 0;
         }
 
-        private static void ApplyCliParameters(EngineCore engine, string[] args)
+        private static void ApplyCliParameters(EngineCore engine, Arguments args)
         {
-            var dict = ParseKeyValueOptions(args);
-            string scheme = GetOptionValue(args, "--scheme");
-            string password = GetOptionValue(args, "--password");
+            var dict = args.FormatOptions;
+            string scheme = args.Get("--scheme");
+            string password = args.Get("--password");
             if (!string.IsNullOrEmpty(scheme))
             {
                 dict["scheme"] = scheme;
@@ -370,55 +373,97 @@ namespace GARbro.MacEngine
                 engine.PresetParameters = dict;
         }
 
-        private static Dictionary<string, string> ParseKeyValueOptions(string[] args)
+        // Parse once, before opening a file. An ignored or misspelled selection
+        // option would otherwise turn a partial extraction into a full one.
+        private sealed class Arguments
         {
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var raw in GetMultiOptionValues(args, "--option"))
+            public List<string> Positionals { get; } = new();
+            public List<string> Entries { get; } = new();
+            public Dictionary<string, string> FormatOptions { get; } = new(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, string> options = new(StringComparer.Ordinal);
+
+            public bool Contains(string name) => options.ContainsKey(name);
+            public string Get(string name) => options.GetValueOrDefault(name);
+
+            public Arguments(string cmd, string[] args)
             {
-                int eq = raw.IndexOf('=');
-                if (eq > 0)
-                    dict[raw.Substring(0, eq).Trim()] = raw.Substring(eq + 1);
+                string[] allowed = cmd switch
+                {
+                    "status" or "settings" => ["--json"],
+                    "formats" => ["--json", "--type", "--search", "--writable"],
+                    "list" or "ls" or "info" => ["--json", "--scheme", "--password", "--option"],
+                    "extract" or "x" => ["--json", "--scheme", "--password", "--option", "--output",
+                        "--entry", "--filter", "--convert-image", "--convert-audio", "--flat", "--overwrite", "--no-overwrite"],
+                    "convert" => ["--scheme", "--password", "--option", "--output", "--format", "--overwrite", "--no-overwrite"],
+                    "create" or "pack" => ["--format", "--option"],
+                    "params" => ["--creation", "--json"],
+                    _ => [],
+                };
+
+                bool literal = false;
+                for (int i = 1; i < args.Length; ++i)
+                {
+                    string token = args[i];
+                    if (!literal && token == "--")
+                    {
+                        literal = true;
+                        continue;
+                    }
+                    bool settingValue = cmd == "settings" && Positionals.Count == 2 && Positionals[0] == "set";
+                    if (literal || !token.StartsWith('-') || (settingValue && int.TryParse(token, out _)))
+                    {
+                        if (string.IsNullOrWhiteSpace(token) && !settingValue)
+                            throw new ArgumentException("Empty argument.");
+                        Positionals.Add(token);
+                        continue;
+                    }
+
+                    int eq = token.IndexOf('=');
+                    string name = eq < 0 ? token : token[..eq];
+                    name = name switch { "-o" => "--output", "-f" => "--format", _ => name };
+                    if (!allowed.Contains(name))
+                        throw new ArgumentException($"Unknown option for {cmd}: {name}");
+
+                    string value = null;
+                    if (name is "--json" or "--writable" or "--flat" or "--overwrite" or "--no-overwrite" or "--creation")
+                    {
+                        if (eq >= 0) throw new ArgumentException($"{name} does not take a value.");
+                    }
+                    else
+                    {
+                        if (eq < 0 && (i + 1 == args.Length || args[i + 1].StartsWith('-')))
+                            throw new ArgumentException($"Missing value for {name}. Use {name}=VALUE for a value starting with '-'.");
+                        value = eq >= 0 ? token[(eq + 1)..] : args[++i];
+                        if (string.IsNullOrWhiteSpace(value))
+                            throw new ArgumentException($"Missing value for {name}.");
+                    }
+
+                    if (name == "--entry")
+                        Entries.Add(value);
+                    else if (name == "--option")
+                    {
+                        int separator = value.IndexOf('=');
+                        if (separator <= 0 || string.IsNullOrWhiteSpace(value[..separator]))
+                            throw new ArgumentException("Expected --option key=value.");
+                        if (!FormatOptions.TryAdd(value[..separator].Trim(), value[(separator + 1)..]))
+                            throw new ArgumentException("Duplicate --option key.");
+                    }
+                    else if (!options.TryAdd(name, value))
+                        throw new ArgumentException($"Duplicate option: {name}");
+                }
+
+                if (Entries.Count > 0 && Contains("--filter"))
+                    throw new ArgumentException("Specify either --entry or --filter.");
+                if (Contains("--overwrite") && Contains("--no-overwrite"))
+                    throw new ArgumentException("Specify either --overwrite or --no-overwrite.");
+                if (cmd == "settings")
+                {
+                    if (Positionals.Count != 0 && (Positionals.Count != 3 || Positionals[0] != "set"))
+                        throw new ArgumentException("Usage: garbro-cli settings [set <name> <value>] [--json]");
+                }
+                else if (cmd is not ("create" or "pack") && Positionals.Count > (cmd is "status" or "formats" ? 0 : 1))
+                    throw new ArgumentException($"Too many arguments for {cmd}.");
             }
-            return dict;
-        }
-
-        private static readonly HashSet<string> ValueFlags = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "-o", "--output", "-f", "--format", "--type", "--search", "--scheme", "--password",
-            "--option", "--entry", "--filter", "--convert-image", "--convert-audio"
-        };
-
-        private static string GetOptionValue(string[] args, string flag)
-        {
-            for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == flag) return args[i + 1];
-            return null;
-        }
-
-        private static List<string> GetMultiOptionValues(string[] args, string flag)
-        {
-            var list = new List<string>();
-            for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == flag) list.Add(args[i + 1]);
-            return list;
-        }
-
-        private static List<string> GetPositionals(string[] args)
-        {
-            var list = new List<string>();
-            for (int i = 0; i < args.Length; i++)
-            {
-                if (ValueFlags.Contains(args[i])) { i++; continue; }
-                if (args[i].StartsWith("-", StringComparison.Ordinal)) continue;
-                list.Add(args[i]);
-            }
-            return list;
-        }
-
-        private static string GetPositional(string[] args, int index)
-        {
-            var list = GetPositionals(args);
-            return index < list.Count ? list[index] : null;
         }
 
         private static void PrintUsage()
@@ -428,14 +473,15 @@ namespace GARbro.MacEngine
             Console.WriteLine("  garbro-cli status [--json]");
             Console.WriteLine("  garbro-cli formats [--type archive|image|audio|script] [--writable] [--search Q] [--json]");
             Console.WriteLine("  garbro-cli list <archive> [--scheme NAME] [--password PW] [--option k=v] [--json]");
-            Console.WriteLine("  garbro-cli extract <archive> -o <outdir> [--entry NAME]... [--filter GLOB]");
-            Console.WriteLine("             [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV|OGG] [--flat] [--overwrite]");
+            Console.WriteLine("  garbro-cli extract <archive> [-o <outdir>] [--entry NAME [--entry NAME ...] | --filter GLOB]");
+            Console.WriteLine("             [--convert-image PNG|BMP|TGA|JPEG|TIFF] [--convert-audio WAV|OGG] [--flat] [--overwrite] [--json]");
             Console.WriteLine("  garbro-cli convert <input> -o <output> [--format PNG|BMP|TGA|JPEG|TIFF|WAV|OGG] [--overwrite]");
             Console.WriteLine("  garbro-cli create <output-archive> --format <TAG> <files-or-dir...> [--option k=v]");
             Console.WriteLine("  garbro-cli info <file> [--json]");
             Console.WriteLine("  garbro-cli params <format-tag> [--creation]");
             Console.WriteLine("  garbro-cli settings [set <name> <value>] [--json]");
             Console.WriteLine("  garbro-cli --server                  Start JSON-RPC daemon for GARbro.app");
+            Console.WriteLine("Options accept --name value or --name=value. Use -- before paths starting with a dash.");
         }
     }
 }

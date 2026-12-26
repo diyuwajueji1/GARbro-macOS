@@ -20,7 +20,11 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
     // Browser state
     var listing: DirectoryListing?
-    var selectedEntryIDs: Set<String> = []
+    var selectedEntryIDs: Set<String> = [] {
+        didSet { if selectedEntryIDs != oldValue { updateSelection() } }
+    }
+    private(set) var selectedEntries: [EntryItem] = []
+    @ObservationIgnored private var rowIndex: [String: Int] = [:]
     var searchText = "" { didSet { if oldValue != searchText { rebuildRows() } } }
     var typeFilter: EntryTypeFilter = .all { didSet { if oldValue != typeFilter { rebuildRows() } } }
     var sortOrder: [KeyPathComparator<EntryItem>] = [
@@ -30,8 +34,29 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     private(set) var tableRows: [EntryItem] = []
     private(set) var visibleFileIDs: [String] = []
     var recentPaths: [String] = []
-    private var backHistory: [[String]] = []
-    private var forwardHistory: [[String]] = []
+    // A session key cannot be reused after navigation. A duplicate must still
+    // have the same name, ordinal, offset and size before we reselect it.
+    private struct DuplicateRow: Hashable {
+        let displayName: String
+        let offset: Int64
+        let size: UInt32
+        init(_ item: EntryItem) {
+            displayName = item.displayName
+            offset = item.offset
+            size = item.size
+        }
+    }
+
+    private struct BrowserPosition {
+        let location: [String]
+        let query: String
+        let kind: EntryTypeFilter
+        let ids: Set<String>
+        let duplicates: Set<DuplicateRow>
+    }
+
+    private var backHistory: [BrowserPosition] = []
+    private var forwardHistory: [BrowserPosition] = []
     private(set) var navigating = false
     var showingMaskSheet = false
     var editLocation = false
@@ -51,18 +76,18 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         if listing?.isVirtual != true {
             return primarySelectedEntry?.canOpenAsArchive == true
         }
-        return !selectedEntries.isEmpty || !(isFiltering ? visibleFileIDs.isEmpty : filteredEntries.isEmpty)
+        if !selectedEntryIDs.isEmpty { return !selectedEntries.isEmpty }
+        return !(isFiltering ? visibleFileIDs.isEmpty : filteredEntries.isEmpty)
     }
 
     var defaultScope: ExtractionScope {
         if !selectedEntries.isEmpty { return .selected }
         return isFiltering ? .filtered : .directory
     }
-    var canConvert: Bool { canBrowse && selectedEntries.contains { !$0.isDirectory } }
+    var canConvert: Bool { canBrowse && selectedEntries.contains(where: \.canConvertMedia) }
     var canCreate: Bool { canBrowse && !writableArchiveFormats.isEmpty }
     var suggestedConversion: String {
-        let files = selectedEntries.filter { !$0.isDirectory }
-        return !files.isEmpty && files.allSatisfy { $0.type == "audio" } ? "WAV" : "PNG"
+        selectedEntries.contains { $0.supportsConversion(audio: false) } ? "PNG" : "WAV"
     }
     private enum HistoryChange { case visit, back, forward, none }
 
@@ -74,8 +99,23 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     var selectedEncoding: TextEncodingOption = .auto
     var showHexView = false
     private var activePreviewOpId: String?
+    private var previewOwner: PreviewTarget?
+    private var playWhenReadyOpID: String?
+    @ObservationIgnored private var pendingPreview: Task<Void, Never>?
+
+    struct PreviewTarget: Equatable {
+        let sessionID: String
+        let entryID: String
+    }
+
+    var previewTarget: PreviewTarget? {
+        guard showInspector, !navigating, let listing, let entry = primarySelectedEntry,
+              !entry.isDirectory else { return nil }
+        return PreviewTarget(sessionID: listing.sessionId, entryID: entry.id)
+    }
 
     // Native AVFoundation Audio Player state
+    @ObservationIgnored var makeAudioPlayer: (URL) throws -> AVAudioPlayer = { try AVAudioPlayer(contentsOf: $0) }
     private var audioPlayer: AVAudioPlayer?
     private var audioTimer: Timer?
     var isPlayingAudio = false
@@ -121,9 +161,9 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         client.onParameterRequest = { [weak self] prompt in
             Task { @MainActor in
                 guard let self else { return }
-                if self.hasSheet {
-                    // A preview may ask for parameters after an operation sheet has opened.
-                    // Never leave the engine waiting for a second, invisible modal.
+                // A canceled preview may already have posted a request to the UI.
+                let expired = prompt.opId?.hasPrefix("preview-") == true && prompt.opId != self.activePreviewOpId
+                if expired || self.hasSheet {
                     self.client.sendParameterResponse(requestId: prompt.id, accepted: false, values: [:])
                 } else {
                     self.activeParameterPrompt = prompt
@@ -177,39 +217,49 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         let entries = listing?.entries ?? []
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        let filtered = entries.filter { entry in
-            if !q.isEmpty && !entry.displayName.lowercased().contains(q) {
-                return false
+        var dirs: [EntryItem] = []
+        var files: [EntryItem] = []
+        for entry in entries {
+            if !q.isEmpty && !entry.fileName.lowercased().contains(q) { continue }
+            if entry.isDirectory {
+                if typeFilter == .all { dirs.append(entry) }
+                continue
             }
-            if entry.isDirectory { return typeFilter == .all }
             switch typeFilter {
-            case .all: return true
-            case .image: return entry.type == "image"
-            case .audio: return entry.type == "audio"
-            case .script: return entry.type == "script"
-            case .archive: return entry.isArchive
+            case .all: break
+            case .image: guard entry.type == "image" else { continue }
+            case .audio: guard entry.type == "audio" else { continue }
+            case .script: guard entry.type == "script" else { continue }
+            case .archive: guard entry.isArchive else { continue }
             }
+            files.append(entry)
         }
-
-        // Always keep directories grouped ahead of files while respecting column sort
-        let dirs = filtered.filter(\.isDirectory).sorted(using: sortOrder)
-        let files = filtered.filter { !$0.isDirectory }.sorted(using: sortOrder)
+        dirs.sort(using: sortOrder)
+        files.sort(using: sortOrder)
         filteredEntries = dirs + files
         visibleFileIDs = files.map(\.id)
-        tableRows = canGoUp && !isFiltering ? [.parent] + filteredEntries : filteredEntries
-        if !selectedEntryIDs.isEmpty {
-            selectedEntryIDs.formIntersection(tableRows.map(\.id))
-        }
+        let includeParent = canGoUp && !isFiltering
+        tableRows = includeParent ? [.parent] + filteredEntries : filteredEntries
+        rowIndex.removeAll(keepingCapacity: true)
+        rowIndex.reserveCapacity(filteredEntries.count)
+        for (index, item) in filteredEntries.enumerated() { rowIndex[item.id] = index }
+
+        let valid = selectedEntryIDs.filter { rowIndex[$0] != nil || (includeParent && $0 == EntryItem.parent.id) }
+        if valid == selectedEntryIDs { updateSelection() }
+        else { selectedEntryIDs = valid }
     }
 
-    var selectedEntries: [EntryItem] {
-        guard !selectedEntryIDs.isEmpty else { return [] }
-        return filteredEntries.filter { selectedEntryIDs.contains($0.id) }
+    private func updateSelection() {
+        // Most keyboard moves select just one row. Keep bulk operations in display order.
+        if selectedEntryIDs.count > filteredEntries.count / 8 {
+            selectedEntries = filteredEntries.filter { selectedEntryIDs.contains($0.id) }
+        } else {
+            selectedEntries = selectedEntryIDs.compactMap { rowIndex[$0] }.sorted().map { filteredEntries[$0] }
+        }
     }
 
     var primarySelectedEntry: EntryItem? {
-        guard selectedEntryIDs.count == 1, let firstID = selectedEntryIDs.first else { return nil }
-        return filteredEntries.first { $0.id == firstID }
+        selectedEntries.count == 1 ? selectedEntries.first : nil
     }
 
     var focusedEntry: EntryItem? {
@@ -221,17 +271,33 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         typeFilter = .all
     }
 
+    var availableMasks: [String] {
+        let extensions = filteredEntries.lazy.filter { !$0.isDirectory }.map { $0.extensionName.lowercased() }
+        return ["*.*"] + Set(extensions.filter { !$0.isEmpty && !$0.contains("*") && !$0.contains("?") })
+            .sorted().map { "*." + $0 }
+    }
+
     func matches(mask: String) -> [EntryItem] {
         guard !mask.isEmpty else { return [] }
         let pattern = NSPredicate(format: "SELF LIKE[c] %@", mask)
         let stem = mask.hasSuffix(".*") ? NSPredicate(format: "SELF LIKE[c] %@", String(mask.dropLast(2))) : nil
         return filteredEntries.filter {
-            pattern.evaluate(with: $0.displayName) || stem?.evaluate(with: $0.displayName) == true
+            pattern.evaluate(with: $0.fileName) || stem?.evaluate(with: $0.fileName) == true
         }
     }
 
+    func addSelection(matching mask: String) -> Bool {
+        let rows = matches(mask: mask)
+        guard !rows.isEmpty else { return false }
+        var ids = selectedEntryIDs
+        ids.remove(EntryItem.parent.id)
+        ids.formUnion(rows.map(\.id))
+        selectedEntryIDs = ids
+        return true
+    }
+
     func copyNames(_ ids: Set<String>) {
-        let names = filteredEntries.filter { ids.contains($0.id) }.map(\.displayName)
+        let names = filteredEntries.filter { ids.contains($0.id) }.map(\.fileName)
         guard !names.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
@@ -240,21 +306,39 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     func requestExtract() async {
         guard canExtract else { return }
         if listing?.isVirtual != true, let entry = primarySelectedEntry {
-            guard await navigate("enter", ["name": entry.name]), listing?.isVirtual == true else { return }
+            guard await navigate("enter", ["name": entry.id]), listing?.isVirtual == true else { return }
             addRecent(entry.name)
         }
         showingExtractSheet = true
     }
 
+    private var currentPosition: BrowserPosition? {
+        guard let listing else { return nil }
+        let duplicates = selectedEntries.compactMap { $0.selectionKey == nil ? nil : DuplicateRow($0) }
+        return BrowserPosition(location: listing.location, query: searchText, kind: typeFilter,
+                               ids: selectedEntryIDs.filter { !$0.hasPrefix("\0") || $0 == EntryItem.parent.id },
+                               duplicates: Set(duplicates))
+    }
+
+    private func restoreSelection(_ position: BrowserPosition) {
+        guard position.location == listing?.location else { return }
+        searchText = position.query
+        typeFilter = position.kind
+        var restored = position.ids.filter {
+            rowIndex[$0] != nil || ($0 == EntryItem.parent.id && tableRows.first?.isParent == true)
+        }
+        if !position.duplicates.isEmpty {
+            for row in filteredEntries where row.selectionKey != nil && position.duplicates.contains(DuplicateRow(row)) {
+                restored.insert(row.id)
+            }
+        }
+        selectedEntryIDs = restored
+    }
+
     func refresh() async {
-        guard let location = listing?.location, canBrowse else { return }
-        let ids = selectedEntryIDs
-        let query = searchText
-        let kind = typeFilter
-        if await navigate("restore", ["location": location], history: .none) {
-            searchText = query
-            typeFilter = kind
-            selectedEntryIDs = ids.intersection(tableRows.map(\.id))
+        guard canBrowse, let position = currentPosition else { return }
+        if await navigate("refresh", history: .none) {
+            restoreSelection(position)
             selectionDidChange()
         }
     }
@@ -281,6 +365,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         } else if value == ".." {
             await goUp()
         } else if let entry = listing?.entries.first(where: { $0.displayName == value }) {
+            if rowIndex[entry.id] == nil { resetFilters() }
             await enterEntry(entry)
         } else if let listing, !listing.isVirtual {
             await openPath(URL(fileURLWithPath: listing.currentPath).appendingPathComponent(path).standardizedFileURL.path)
@@ -312,39 +397,54 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
     @discardableResult
     private func navigate(_ method: String, _ params: [String: Any] = [:],
-                          history: HistoryChange = .visit) async -> Bool {
+                          history: HistoryChange = .visit, previewIfUnknown: EntryItem? = nil) async -> Bool {
         guard canBrowse else { return false }
         navigating = true
         defer { navigating = false }
-        let old = listing?.location
+        let position = currentPosition
+        let old = position?.location
         errorBanner = nil
         clearPreview()
         do {
             let result: DirectoryListing = try await client.call(method: method, params: params)
+            var restore: BrowserPosition?
             switch history {
             case .visit:
-                if let old, old != result.location {
-                    backHistory.append(old)
+                if let position, position.location != result.location {
+                    backHistory.append(position)
+                    if backHistory.count > 100 { backHistory.removeFirst() }
                     forwardHistory.removeAll()
                 }
             case .back:
-                _ = backHistory.popLast()
-                if let old { forwardHistory.append(old) }
+                restore = backHistory.popLast()
+                if let position { forwardHistory.append(position) }
             case .forward:
-                _ = forwardHistory.popLast()
-                if let old { backHistory.append(old) }
+                restore = forwardHistory.popLast()
+                if let position { backHistory.append(position) }
             case .none: break
             }
             applyListing(result)
+            if let restore { restoreSelection(restore) }
             return true
         } catch {
-            // The engine can leave a failed open in the new file's physical folder.
-            // Invalidate the old selection before awaiting the authoritative listing.
-            listing = nil
-            rebuildRows()
-            selectedEntryIDs.removeAll()
+            // The table is disabled while navigating. Keep its selection only if the
+            // engine confirms we are still in the same folder.
             if let actual: DirectoryListing = try? await client.call(method: "list") {
-                applyListing(actual)
+                if actual.location == old {
+                    listing = actual
+                    rebuildRows()
+                    if case EngineError.rpcFailed(code: "UnknownFormatException", message: _) = error,
+                       let entry = previewIfUnknown, rowIndex[entry.id] != nil {
+                        selectedEntryIDs = [entry.id]
+                        showInspector = true
+                        return false
+                    }
+                } else {
+                    applyListing(actual)
+                }
+            } else {
+                listing = nil
+                rebuildRows()
             }
             if case EngineError.canceled = error { statusMessage = localized("Canceled") }
             else { errorBanner = error.localizedDescription }
@@ -364,16 +464,22 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         if ["audio", "image", "script"].contains(entry.type) {
             selectedEntryIDs = [entry.id]
             showInspector = true
-            if currentPreview == nil && !isPreviewLoading { selectionDidChange() }
+            if entry.type == "audio", let target = previewTarget {
+                if previewOwner == target, audioPlayer != nil {
+                    playAudioFromStart()
+                } else if previewOwner == target, let id = activePreviewOpId {
+                    playWhenReadyOpID = id
+                } else {
+                    await loadPreview(for: entry, playAudio: true)
+                }
+            }
             return
         }
         let old = listing?.location
-        if await navigate("enter", ["name": entry.name]) {
+        let tryPreview = !entry.isDirectory && (!entry.isArchive || ["bin", "dat"].contains(entry.extensionName))
+        if await navigate("enter", ["name": entry.id], previewIfUnknown: tryPreview ? entry : nil) {
             if old?.count == 1 { addRecent(entry.name) }
-        } else if !entry.isDirectory, !entry.isArchive, listing?.location == old, errorBanner != nil {
-            errorBanner = nil
-            selectedEntryIDs = [entry.id]
-            showInspector = true
+        } else if listing?.location == old && primarySelectedEntry != nil {
             selectionDidChange()
         }
     }
@@ -394,12 +500,12 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
     func goBack() async {
         guard let previous = backHistory.last else { return }
-        await navigate("restore", ["location": previous], history: .back)
+        await navigate("restore", ["location": previous.location], history: .back)
     }
 
     func goForward() async {
         guard let next = forwardHistory.last else { return }
-        await navigate("restore", ["location": next], history: .forward)
+        await navigate("restore", ["location": next.location], history: .forward)
     }
 
     func jumpToBreadcrumb(_ crumb: BreadcrumbItem) async {
@@ -415,10 +521,23 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         await navigate("restore", ["location": target])
     }
 
-    private func clearPreview() {
-        if let id = activePreviewOpId { client.cancelOperation(id: id) }
+    private func cancelPreviewRequest() {
+        pendingPreview?.cancel()
+        pendingPreview = nil
+        if let id = activePreviewOpId {
+            client.cancelOperation(id: id)
+            if activeParameterPrompt?.opId == id {
+                respondToParameterPrompt(accepted: false, values: [:])
+            }
+        }
         activePreviewOpId = nil
+        playWhenReadyOpID = nil
         isPreviewLoading = false
+    }
+
+    private func clearPreview() {
+        cancelPreviewRequest()
+        previewOwner = nil
         stopAudio()
         currentPreview = nil
         previewImage = nil
@@ -458,39 +577,60 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     // MARK: - Preview (Cancelable, Zero Base64)
 
     func selectionDidChange() {
-        guard showInspector, let entry = primarySelectedEntry, !entry.isDirectory else {
-            clearPreview()
-            return
-        }
+        // A double-click can start the same preview before SwiftUI reports the selection.
+        if let owner = previewOwner, owner == previewTarget, isPreviewLoading || currentPreview != nil { return }
         clearPreview()
         showHexView = false
-        Task { await loadPreview(for: entry) }
+        schedulePreview(preserveMode: false)
     }
 
     func reloadPreviewEncoding() {
-        guard let entry = primarySelectedEntry else { return }
-        Task { await loadPreview(for: entry, preserveMode: true) }
+        cancelPreviewRequest()
+        schedulePreview(preserveMode: true)
     }
 
-    func loadPreview(for entry: EntryItem, preserveMode: Bool = false) async {
-        guard isEngineReady else { return }
-        guard showInspector, !navigating, !entry.isDirectory, primarySelectedEntry?.id == entry.id else { return }
-        clearPreview()
+    private func schedulePreview(preserveMode: Bool) {
+        guard isEngineReady, let target = previewTarget, let entry = primarySelectedEntry else { return }
+        isPreviewLoading = true
+        pendingPreview = Task { [weak self] in
+            // Let rapid keyboard selection settle before starting a decoder.
+            do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pendingPreview = nil
+            guard self.previewTarget == target else {
+                self.isPreviewLoading = false
+                return
+            }
+            await self.loadPreview(for: entry, preserveMode: preserveMode)
+        }
+    }
+
+    func loadPreview(for entry: EntryItem, preserveMode: Bool = false, playAudio: Bool = false) async {
+        guard isEngineReady, let target = previewTarget, target.entryID == entry.id else { return }
+        if preserveMode { cancelPreviewRequest() } else { clearPreview() }
 
         let opId = "preview-" + UUID().uuidString
         activePreviewOpId = opId
+        previewOwner = target
+        playWhenReadyOpID = playAudio ? opId : nil
         isPreviewLoading = true
+        defer {
+            if activePreviewOpId == opId {
+                activePreviewOpId = nil
+                playWhenReadyOpID = nil
+                isPreviewLoading = false
+            }
+        }
 
         do {
             let result: PreviewResult = try await client.call(
                 method: "preview",
-                params: ["name": entry.name, "encoding": selectedEncoding.rawValue],
+                params: ["name": entry.id, "encoding": selectedEncoding.rawValue],
                 requestId: opId
             )
-            guard activePreviewOpId == opId else { return }
+            guard activePreviewOpId == opId, previewTarget == target else { return }
             if !preserveMode { showHexView = result.kind == "binary" }
             currentPreview = result
-            isPreviewLoading = false
 
             if result.kind == "image", let path = result.filePath {
                 previewImage = NSImage(contentsOfFile: path)
@@ -500,12 +640,12 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
             if result.kind == "audio", let path = result.filePath {
                 prepareAudio(url: URL(fileURLWithPath: path))
+                if playWhenReadyOpID == opId { playAudioFromStart() }
             }
         } catch EngineError.canceled {
-            if activePreviewOpId == opId { isPreviewLoading = false }
+            return
         } catch {
-            if activePreviewOpId == opId {
-                isPreviewLoading = false
+            if activePreviewOpId == opId, previewTarget == target {
                 currentPreview = PreviewResult(
                     kind: "error", name: entry.name, formatTag: nil, formatDescription: nil,
                     size: Int64(entry.size), filePath: nil, width: nil, height: nil, bpp: nil,
@@ -522,33 +662,45 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     private func prepareAudio(url: URL) {
         stopAudio()
         do {
-            let player = try AVAudioPlayer(contentsOf: url)
+            let player = try makeAudioPlayer(url)
             player.delegate = self
             player.volume = audioVolume
-            player.prepareToPlay()
+            guard player.prepareToPlay() else {
+                errorBanner = localized("Couldn’t play this audio file.")
+                return
+            }
             audioPlayer = player
             audioDuration = player.duration
             audioCurrentTime = 0
         } catch {
-            errorBanner = "Audio playback error: \(error.localizedDescription)"
+            errorBanner = localized("Couldn’t play this audio file.") + " " + error.localizedDescription
         }
+    }
+
+    private func playAudioFromStart() {
+        guard let player = audioPlayer else { return }
+        seekAudio(to: 0)
+        if !player.isPlaying { toggleAudioPlayback() }
     }
 
     func toggleAudioPlayback() {
         guard let player = audioPlayer else { return }
+        stopAudioTimer()
         if player.isPlaying {
             player.pause()
-            isPlayingAudio = false
-            audioTimer?.invalidate()
-            audioTimer = nil
-        } else {
-            player.play()
-            isPlayingAudio = true
-            audioTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, let p = self.audioPlayer else { return }
-                    self.audioCurrentTime = p.currentTime
-                }
+            audioCurrentTime = player.currentTime
+            return
+        }
+        if player.currentTime >= player.duration { player.currentTime = 0 }
+        guard player.play() else {
+            errorBanner = localized("Couldn’t play this audio file.")
+            return
+        }
+        isPlayingAudio = true
+        audioTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPlayingAudio, let p = self.audioPlayer else { return }
+                self.audioCurrentTime = p.currentTime
             }
         }
     }
@@ -559,23 +711,33 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         audioCurrentTime = player.currentTime
     }
 
-    func stopAudio() {
+    private func stopAudioTimer() {
         audioTimer?.invalidate()
         audioTimer = nil
+        isPlayingAudio = false
+    }
+
+    func stopAudio() {
+        stopAudioTimer()
+        audioPlayer?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
-        isPlayingAudio = false
         audioCurrentTime = 0
         audioDuration = 0
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            self.isPlayingAudio = false
+        Task { @MainActor [weak self, weak player] in
+            guard let self, let player, self.audioPlayer === player, !player.isPlaying else { return }
+            self.stopAudioTimer()
+            player.currentTime = 0
             self.audioCurrentTime = 0
-            self.audioTimer?.invalidate()
-            self.audioTimer = nil
+            if !flag { self.errorBanner = localized("Couldn’t play this audio file.") }
         }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        audioPlayerDidFinishPlaying(player, successfully: false)
     }
 
     // MARK: - Preview Quick Actions
@@ -610,8 +772,8 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
     func revealCurrentInFinder() {
         if let listing, !listing.isVirtual {
-            if let entry = primarySelectedEntry {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.name)])
+            if !selectedEntries.isEmpty {
+                NSWorkspace.shared.activateFileViewerSelecting(selectedEntries.map { URL(fileURLWithPath: $0.name) })
             } else {
                 NSWorkspace.shared.open(URL(fileURLWithPath: listing.currentPath))
             }
@@ -653,7 +815,9 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         ]
         switch scope {
         case .selected:
-            params["entries"] = selectedEntries.filter { !conversionOnly || !$0.isDirectory }.map(\.id)
+            params["entries"] = selectedEntries.filter {
+                !conversionOnly || $0.supportsConversion(audio: convertAudio != "original")
+            }.map(\.id)
         case .filtered:
             params["entries"] = visibleFileIDs
         case .directory:
@@ -696,10 +860,12 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
     }
 
     func runConvertSelected(outputDirectory: String, targetFormat: String) async -> ConversionSummary {
-        let targets = selectedEntries.filter { !$0.isDirectory }
-        var result = ConversionSummary()
+        let isAudio = ["WAV", "OGG"].contains(targetFormat.uppercased())
+        let targets = selectedEntries.filter { $0.supportsConversion(audio: isAudio) }
+        let excluded = selectedEntries.count - targets.count
+        var result = ConversionSummary(skipped: excluded)
         guard !targets.isEmpty, !navigating, activeOpId == nil else {
-            return ConversionSummary(skipped: targets.count)
+            return ConversionSummary(skipped: selectedEntries.count)
         }
         errorBanner = nil
         cancelBatch = false
@@ -708,7 +874,6 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
 
         // If inside a virtual archive, extract with conversion directly!
         if listing?.isVirtual == true {
-            let isAudio = ["WAV", "OGG"].contains(targetFormat.uppercased())
             if let summary = await runExtract(
                 outputDirectory: outputDirectory,
                 scope: .selected,
@@ -718,7 +883,7 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
                 overwrite: false, conversionOnly: true
             ) {
                 result = ConversionSummary(converted: summary.converted, failed: summary.failed,
-                                           skipped: summary.skipped, canceled: summary.canceled,
+                                           skipped: summary.skipped + excluded, canceled: summary.canceled,
                                            firstError: summary.errors.first)
             } else {
                 result.canceled = cancelBatch
@@ -843,22 +1008,18 @@ final class AppViewModel: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func refreshSettings() async {
-        do {
-            engineSettings = try await client.call(method: "get_settings")
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+    func refreshSettings() async throws {
+        engineSettings = try await client.call(method: "get_settings")
     }
 
-    func updateSetting(name: String, value: String) async {
-        do {
-            let _: [String: Bool] = try await client.call(method: "set_setting", params: ["name": name, "value": value])
-            if let idx = engineSettings.firstIndex(where: { $0.name == name }) {
-                engineSettings[idx].value = value
-            }
-        } catch {
-            errorBanner = error.localizedDescription
+    func updateSetting(name: String, value: String) async throws {
+        let reply: [String: Bool] = try await client.call(method: "set_setting", params: ["name": name, "value": value])
+        guard reply["updated"] == true else {
+            throw EngineError.rpcFailed(code: "unknown_setting",
+                message: String(format: localized("Unknown setting “%@”."), name))
+        }
+        if let idx = engineSettings.firstIndex(where: { $0.name == name }) {
+            engineSettings[idx].value = value
         }
     }
 }

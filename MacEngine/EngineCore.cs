@@ -34,6 +34,7 @@ namespace GARbro.MacEngine
     {
         public string Name { get; set; }
         public string DisplayName { get; set; }
+        public string SelectionKey { get; set; }
         public string Type { get; set; }
         public long Offset { get; set; }
         public uint Size { get; set; }
@@ -160,6 +161,7 @@ namespace GARbro.MacEngine
 
             var catalog = FormatCatalog.Instance;
             catalog.ParametersRequest += OnParametersRequest;
+            LoadFormatSettings();
 
             bool schemeLoaded = false;
             string schemeErr = null;
@@ -286,8 +288,8 @@ namespace GARbro.MacEngine
                         Name = s.Name,
                         Text = s.Text,
                         Description = s.Description,
-                        ValueType = val?.GetType().Name ?? "String",
-                        Value = val?.ToString() ?? "",
+                        ValueType = val is Encoding ? "Encoding" : val?.GetType().Name ?? "String",
+                        Value = SettingText(val),
                     };
                     if (s is FixedGaugeSetting gauge)
                     {
@@ -307,6 +309,64 @@ namespace GARbro.MacEngine
             return result;
         }
 
+        // Saving the entire upstream settings object would also persist transient
+        // archive passwords. Only store explicit format preferences.
+        private static string SettingsPath => Path.Combine(
+            Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Library", "Application Support", "GARbro", "FormatSettings.json");
+
+        private static string SettingText(object value) =>
+            value is Encoding encoding ? encoding.CodePage.ToString() : value?.ToString() ?? "";
+
+        private static Dictionary<string, string> ReadFormatSettings()
+        {
+            if (!File.Exists(SettingsPath)) return new();
+            return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SettingsPath)) ?? new();
+        }
+
+        private static void LoadFormatSettings()
+        {
+            Dictionary<string, string> saved;
+            try { saved = ReadFormatSettings(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                // A broken preferences file must not prevent the engine from starting.
+                return;
+            }
+            if (saved.Count == 0) return;
+            foreach (var format in FormatCatalog.Instance.Formats)
+            {
+                if (format.Settings == null) continue;
+                foreach (var setting in format.Settings)
+                {
+                    if (!saved.TryGetValue(setting.Name, out var raw)) continue;
+                    try { setting.Value = ParseSetting(setting, raw); }
+                    catch (ArgumentException) { } // Ignore obsolete values individually.
+                }
+            }
+        }
+
+        private static object ParseSetting(IResourceSetting setting, string raw)
+        {
+            object value;
+            switch (setting.Value)
+            {
+                case bool when bool.TryParse(raw, out var flag): value = flag; break;
+                case int when int.TryParse(raw, out var number): value = number; break;
+                case uint when uint.TryParse(raw, out var unsigned): value = unsigned; break;
+                case Encoding when int.TryParse(raw, out var page) && page > 0:
+                    try { value = Encoding.GetEncoding(page); }
+                    catch (NotSupportedException ex) { throw new ArgumentException("Unsupported code page.", ex); }
+                    break;
+                default: throw new ArgumentException($"Invalid value for {setting.Name}.");
+            }
+            if (setting is FixedGaugeSetting gauge && value is int n && (n < gauge.Min || n > gauge.Max))
+                throw new ArgumentException($"{setting.Name} must be between {gauge.Min} and {gauge.Max}.");
+            if (setting is FixedSetSetting choices && choices.ValuesSet != null && !choices.ValuesSet.Cast<object>().Contains(value))
+                throw new ArgumentException($"Unsupported choice for {setting.Name}.");
+            return value;
+        }
+
         public bool SetSetting(string name, string rawValue)
         {
             foreach (var fmt in FormatCatalog.Instance.Formats)
@@ -316,11 +376,20 @@ namespace GARbro.MacEngine
                 {
                     if (!string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    var cur = s.Value;
-                    if (cur is bool && bool.TryParse(rawValue, out bool bv)) { s.Value = bv; return true; }
-                    if (cur is int && int.TryParse(rawValue, out int iv)) { s.Value = iv; return true; }
-                    if (cur is uint && uint.TryParse(rawValue, out uint uv)) { s.Value = uv; return true; }
-                    s.Value = rawValue;
+                    var value = ParseSetting(s, rawValue);
+                    var saved = ReadFormatSettings();
+                    saved[s.Name] = SettingText(value);
+                    var previous = s.Value;
+                    s.Value = value;
+                    try
+                    {
+                        WriteAtomically(SettingsPath, true, default, stream => System.Text.Json.JsonSerializer.Serialize(stream, saved));
+                    }
+                    catch
+                    {
+                        s.Value = previous;
+                        throw;
+                    }
                     return true;
                 }
             }
@@ -350,7 +419,30 @@ namespace GARbro.MacEngine
 
         // Immutable location components are separate from the human-readable path.
         private string m_sessionId = Guid.NewGuid().ToString("N");
-        private void InvalidateListing() => m_sessionId = Guid.NewGuid().ToString("N");
+        // Swift String equality also folds canonically equivalent Unicode names.
+        // Give colliding rows opaque, session-bound keys. They are never filesystem paths.
+        private readonly Dictionary<string, Entry> m_rowKeys = new(StringComparer.Ordinal);
+
+        private void InvalidateListing()
+        {
+            m_sessionId = Guid.NewGuid().ToString("N");
+            m_rowKeys.Clear();
+        }
+
+        private Entry FindEntry(string key)
+        {
+            if (!key.StartsWith('\0')) return VFS.FindFile(key);
+            if (m_rowKeys.TryGetValue(key, out var entry)) return entry;
+            throw new InvalidOperationException("The file selection is no longer available.");
+        }
+
+        public DirectoryListingDto Refresh()
+        {
+            var location = VFS.FullPath.ToList();
+            InvalidateListing();
+            ResetToPhysical();
+            return RestoreLocation(location);
+        }
 
         public DirectoryListingDto RestoreLocation(List<string> location)
         {
@@ -407,15 +499,16 @@ namespace GARbro.MacEngine
             if (entryName == "..")
                 return GoUp();
 
-            InvalidateListing();
+            var entry = FindEntry(entryName);
             if (!VFS.IsVirtual && Directory.Exists(entryName))
-            {
                 VFS.Top.CurrentDirectory = entryName;
-                return GetCurrentListing();
+            else
+            {
+                if (entryName.StartsWith('\0')) VFS.Flush();
+                VFS.ChDir(entry);
             }
-
-            var entry = VFS.FindFile(entryName);
-            VFS.ChDir(entry);
+            // A failed format probe leaves the current listing and its row keys valid.
+            InvalidateListing();
             return GetCurrentListing();
         }
 
@@ -521,6 +614,14 @@ namespace GARbro.MacEngine
                 }
             }
 
+            var rows = new Dictionary<string, (Entry File, EntryInfoDto Info, int Count)>(StringComparer.Ordinal);
+            void Distinguish(Entry file, EntryInfoDto info, int ordinal)
+            {
+                info.SelectionKey = $"\0{m_sessionId}:{m_rowKeys.Count}";
+                info.DisplayName += $" [{ordinal}]";
+                m_rowKeys.Add(info.SelectionKey, file);
+            }
+            m_rowKeys.Clear();
             foreach (var entry in VFS.GetFiles())
             {
                 bool isDir = entry is SubDirEntry;
@@ -541,6 +642,17 @@ namespace GARbro.MacEngine
                     IsDirectory = isDir,
                     Extension = isDir ? "" : Path.GetExtension(entry.Name.Replace('\\', '/')).TrimStart('.').ToLowerInvariant(),
                 };
+                if (listing.IsVirtual)
+                {
+                    string key = entry.Name.Normalize();
+                    if (rows.TryGetValue(key, out var first))
+                    {
+                        if (first.Count == 1) Distinguish(first.File, first.Info, 1);
+                        Distinguish(entry, dto, ++first.Count);
+                        rows[key] = first;
+                    }
+                    else rows.Add(key, (entry, dto, 1));
+                }
                 listing.Entries.Add(dto);
             }
 
@@ -586,7 +698,7 @@ namespace GARbro.MacEngine
         public PreviewResultDto PreviewEntry(string entryName, string textEncoding = "shift-jis", CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            Entry entry = VFS.FindFile(entryName);
+            Entry entry = FindEntry(entryName);
             if (entry is SubDirEntry)
             {
                 return new PreviewResultDto { Kind = "directory", Name = entry.Name };
@@ -608,7 +720,7 @@ namespace GARbro.MacEngine
                         var imageData = decoder.Image;
                         if (imageData != null && imageData.Bitmap != null)
                         {
-                            string pngPath = AllocateCacheFile(entry.Name, ".png");
+                            string pngPath = AllocateCacheFile(entryName, ".png");
                             using (var outFs = File.Create(pngPath))
                                 ImageFormat.Png.Write(outFs, imageData);
 
@@ -648,7 +760,7 @@ namespace GARbro.MacEngine
                     if (sound != null)
                     {
                         ct.ThrowIfCancellationRequested();
-                        string wavPath = AllocateCacheFile(entry.Name, ".wav");
+                        string wavPath = AllocateCacheFile(entryName, ".wav");
                         using (var outFs = File.Create(wavPath))
                             AudioFormat.Wav.Write(sound, outFs);
 
@@ -862,6 +974,7 @@ namespace GARbro.MacEngine
             if (targets.Count == 0) return summary;
             Directory.CreateDirectory(outDir);
             var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nextSuffix = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             string prevCwd = Directory.GetCurrentDirectory();
             try
             {
@@ -885,12 +998,13 @@ namespace GARbro.MacEngine
                         string original = PhysicalFileSystem.CreatePath(relative);
                         string output = original;
                         // Never replace a file produced earlier in the same batch, even in overwrite mode.
-                        int suffix = 2;
+                        int suffix = nextSuffix.GetValueOrDefault(original, 2);
                         while (!reserved.Add(output.Normalize()))
                         {
                             string leaf = $"{Path.GetFileNameWithoutExtension(original)} ({suffix++}){Path.GetExtension(original)}";
                             output = Path.Combine(Path.GetDirectoryName(original), leaf);
                         }
+                        if (suffix > 2) nextSuffix[original] = suffix;
                         if (SamePath(output, VFS.FullPath.First()))
                             throw new IOException("The output would replace the open archive.");
                         if (!opts.Overwrite && File.Exists(output))
@@ -975,7 +1089,7 @@ namespace GARbro.MacEngine
             else AudioFormat.Wav.Write(sound, dest);
         }
 
-        private static List<Entry> ResolveExtractionTargets(List<string> entryNames)
+        private List<Entry> ResolveExtractionTargets(List<string> entryNames)
         {
             if (entryNames == null)
             {
@@ -985,19 +1099,21 @@ namespace GARbro.MacEngine
             var resolved = new List<Entry>();
             var treeFs = VFS.Top as TreeArchiveFileSystem;
 
-            foreach (var name in entryNames)
+            foreach (var name in entryNames.Distinct(StringComparer.Ordinal))
             {
                 if (name == "..") continue;
-                var entry = VFS.FindFile(name);
+                var entry = FindEntry(name);
                 if (entry is SubDirEntry sub)
                 {
                     if (treeFs != null)
                         resolved.AddRange(treeFs.GetFilesRecursive(new[] { sub }));
                 }
-                else
+                else if (!name.StartsWith('\0') && VFS.Top is ArchiveFileSystem archive)
                 {
-                    resolved.Add(entry);
+                    // CLI names and globs address every occurrence of that exact path.
+                    archive.AddEntriesWithSameName(resolved, entry);
                 }
+                else resolved.Add(entry);
             }
             return resolved.Distinct().ToList();
         }

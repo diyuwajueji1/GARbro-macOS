@@ -4,9 +4,20 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class GARbroAppDelegate: NSObject, NSApplicationDelegate {
-    var onOpenURLs: (([URL]) -> Void)?
+    // Finder can deliver an open event before SwiftUI creates the window.
+    private var pendingURL: URL?
+    private var onOpen: ((URL) -> Void)?
     var onTerminate: (() -> Void)?
+
+    func bindOpenHandler(_ handler: @escaping (URL) -> Void) {
+        onOpen = handler
+        if let url = pendingURL {
+            pendingURL = nil
+            handler(url)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -14,7 +25,9 @@ final class GARbroAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        onOpenURLs?(urls)
+        guard let url = urls.first else { return }
+        if let onOpen { onOpen(url) }
+        else { pendingURL = url }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -36,19 +49,13 @@ struct GARbroMacApp: App {
             ContentView(vm: vm)
                 .frame(minWidth: 820, minHeight: 510)
                 .task {
-                    appDelegate.onOpenURLs = { urls in
-                        if let first = urls.first {
-                            Task { @MainActor in vm.handleExternalOpen(url: first) }
-                        }
-                    }
-                    appDelegate.onTerminate = {
-                        Task { @MainActor in vm.shutdown() }
-                    }
-                    // Handle archive/folder passed via command line arguments when launched from Finder/Terminal
+                    appDelegate.onTerminate = { [vm] in vm.shutdown() }
+                    // A Finder event takes precedence over a command-line path.
                     let args = ProcessInfo.processInfo.arguments.dropFirst()
                     if let pathArg = args.first(where: { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }) {
                         vm.handleExternalOpen(url: URL(fileURLWithPath: pathArg))
                     }
+                    appDelegate.bindOpenHandler { [vm] in vm.handleExternalOpen(url: $0) }
                     await vm.bootstrap()
                 }
         }

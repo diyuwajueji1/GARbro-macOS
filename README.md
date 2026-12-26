@@ -30,23 +30,30 @@ The [upstream format list](https://morkt.github.io/GARbro/supported.html) descri
 
 ## Browsing archives
 
-Double-click an archive or drop it onto the window. Select a file on the left to preview it on the right. Double-click `..` to go up one level. To see file offsets, Control-click a column header and enable **Offset**.
+Double-click an archive or drop it onto the window. Select a file on the left to preview it on the right. Double-click an audio file or press Return to play it from the beginning. Double-click `..` to go up one level. Back and Forward restore the filter and selection. To see file offsets, Control-click a column header and enable **Offset**.
 
 | Action | Shortcut |
 | --- | --- |
 | Open an archive or folder | ⌘O |
 | Edit the path | ⌘L |
 | Open selection / go up | Return / ⌘↑ |
-| Back / forward | ⌘[ / ⌘] |
+| Back / forward | ⌘[ or Backspace / ⌘] |
 | Next item in the file list | Space |
-| Add matching names to the selection, e.g. `*.png` | ⇧⌘M |
+| Filter by name | ⌥⌘F |
+| Add matching names to the selection, e.g. `*.png` | + or ⇧⌘M |
 | Create an archive | F3 or ⇧⌘N |
 | Extract | F4 or ⌘E |
 | Refresh | F5 or ⌘R |
 | Convert selected files | F6 or ⇧⌘K |
 | Show or hide the preview | ⌥⌘P |
 
+**Select by Mask** lists extensions in the current view. Picking a pattern adds matching items to your selection.
+
 With a filter active and nothing selected, **Extract** defaults to the visible files only. Selecting a folder includes its contents, even if individual files do not match the filter. Check the scope in the extraction dialog before proceeding.
+
+The file list numbers duplicate entries. Filename masks and **Copy Names** use the original names. If another program replaces an open archive, press F5 or ⌘R to reload it from disk.
+
+Use **Formats & Settings** to change filename encodings, JPEG quality and other format preferences. **Save** writes your changes to `~/Library/Application Support/GARbro/FormatSettings.json`. The app and CLI both read this file at startup.
 
 ## Command line
 
@@ -54,6 +61,7 @@ With a filter active and nothing selected, **Extract** defaults to the visible f
 cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 "$cli" status
+"$cli" settings
 "$cli" formats --type archive --writable
 "$cli" list game.zip --json
 "$cli" extract game.zip -o scripts --filter '*.ks'
@@ -61,11 +69,13 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 "$cli" create output.zip --format ZIP ./assets
 ```
 
-`extract` resolves relative paths from the current working directory and skips existing files unless `--overwrite` is set. A filter with no matches writes no files. With `--flat`, duplicate filenames receive a numeric suffix.
+`extract` resolves relative paths from the current working directory and skips existing files unless `--overwrite` is set. A filter with no matches writes no files. If two files in the same batch would write to the same path, the second receives a numeric suffix even with `--overwrite`.
 
-`create` replaces the destination only after a successful write. Canceling the operation or encountering a write error leaves the existing archive intact.
+Both `--filter '*.ks'` and `--filter='*.ks'` are accepted. To select specific paths, use one or more `--entry` options instead of `--filter`. If a path occurs more than once in the archive, `--entry` extracts every occurrence.
 
-For JSON-RPC clients using `--server`, `extract` requires the current directory listing's `sessionId`. Omit `entries` to extract the entire directory. An empty array selects no files.
+`create` replaces the destination only after a successful write. Canceling the operation or encountering a write error leaves the existing archive intact. When creating an XP3 archive, keep the folder structure if different folders contain files with the same name.
+
+For JSON-RPC clients using `--server`, `extract` requires the current directory listing's `sessionId`. Omit `entries` to extract the entire directory. An empty array selects no files. When a row has a `selectionKey`, use it in place of `name` for preview, navigation and extraction. Read the new keys after a refresh.
 
 ## Build and test
 
@@ -77,7 +87,7 @@ The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3 and t
 ./scripts/package-release.sh local
 ```
 
-The build produces `dist/GARbro.app` and `dist/engine/garbro-cli`. The packaging script recreates `dist/release/` with the DMG, CLI archive and SHA-256 checksums.
+The build produces `dist/GARbro.app` and `dist/engine/garbro-cli`. The packaging script mounts the DMG, unpacks the CLI, verifies the signatures and runs both copies of the engine before writing the packages and SHA-256 checksums to `dist/release/`.
 
 The macOS sources are in [MacApp](MacApp/) and [MacEngine](MacEngine/). The [original GUI](GUI/) and `GARbro.sln` target Windows.
 

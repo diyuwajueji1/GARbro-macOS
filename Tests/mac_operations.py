@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import warnings
 import wave
 import zipfile
 
@@ -37,7 +38,13 @@ def check_navigation(root, runner):
     archive("dialog.zip", {"dialog.ks": "a" * 8192})
     Path("book.txt").write_text("plain text")
     archive("boundary.zip", {"boundary.ks": "a" * (512 * 1024 - 1) + "音楽"})
+    with warnings.catch_warnings(), zipfile.ZipFile("duplicates.zip", "w") as z:
+        warnings.filterwarnings("ignore", message="Duplicate name:")
+        for name, text in [("A.txt", "upper"), ("a.txt", "lower"), ("same.ks", "first"),
+                           ("same.ks", "second"), ("é.md", "NFC"), ("e\u0301.md", "NFD")]:
+            z.writestr(name, text)
     if runner:
+        archive("rows.zip", {f"row-{i:04d}.txt": str(i) for i in range(2048)})
         subprocess.run([runner, root], check=True, timeout=60, env=dict(os.environ, GARBRO_ENGINE_PATH=engine[0]))
 
 
@@ -80,6 +87,35 @@ def check_files(root):
         assert {s.replace("\\", "/"): z.read(s) for s in z.namelist()} == {
             "first/book.txt": b"first", "second/book.txt": b"second"}
     print("  [PASS] CLI paths, filter scope, collisions, failed conversion and archive replacement")
+
+
+def check_collisions():
+    for name, expected in [("a.txt", ["lower"]), ("A.txt", ["upper"]), ("same.ks", ["first", "second"])]:
+        dest = Path("entry-" + expected[0])
+        cli("extract", "duplicates.zip", "--entry", name, "-o", dest)
+        assert sorted(f.read_text() for f in dest.iterdir()) == expected
+    cli("extract", "duplicates.zip", "--filter=*.txt", "-o", "by-case", "--overwrite")
+    assert sorted(f.read_text() for f in Path("by-case").iterdir()) == ["lower", "upper"]
+    cli("extract", "duplicates.zip", "--filter=*.md", "-o", "by-form", "--overwrite")
+    assert sorted(f.read_text() for f in Path("by-form").iterdir()) == ["NFC", "NFD"]
+
+    archive("case-dir.zip", {"Upper/File.txt": "A", "upper/file.txt": "b", "Solo/X.txt": "one"})
+    for i, (name, expected) in enumerate([("Upper", "A"), ("upper", "b"), ("solo", "one")]):
+        dest = Path(f"case-dir-{i}")
+        result = json.loads(cli("extract", "case-dir.zip", "--entry", name, "-o", dest, "--json"))
+        assert result["extracted"] == 1 and [f.read_text() for f in dest.rglob("*.txt")] == [expected]
+    for folder in ("left", "right"):
+        source = Path("tree", folder)
+        source.mkdir(parents=True)
+        (source / "shared.txt").write_text(folder)
+    target = Path("collision.xp3")
+    target.write_bytes(b"existing")
+    cli("create", target, "--format", "XP3", "tree", "--option", "retainStructure=false", success=False)
+    assert target.read_bytes() == b"existing"
+    cli("create", target, "--format", "XP3", "tree", "--option", "retainStructure=true")
+    cli("extract", target, "-o", "retained")
+    assert sorted(f.read_text() for f in Path("retained").rglob("shared.txt")) == ["left", "right"]
+    print("  [PASS] Case variants, Unicode equivalence, duplicate paths and XP3 name collisions")
 
 
 def check_audio():
@@ -156,6 +192,22 @@ def check_rpc(root):
         signal.alarm(45)
         try:
             assert json.loads(proc.stdout.readline())["type"] == "ready"
+            for folder, filename in [("Upper", "Upper/File.txt"), ("upper", "upper/file.txt")]:
+                rows = call("navigate", path=str(root / "case-dir.zip"))["result"]["entries"]
+                assert {e["name"] for e in rows if e["isDirectory"]} == {"Upper", "upper", "Solo"}
+                nested = call("enter", name=folder)["result"]
+                assert [e["name"] for e in nested["entries"]] == [filename], nested
+            items = call("navigate", path=str(root / "duplicates.zip"))["result"]
+            keys = [e["selectionKey"] for e in items["entries"] if e["name"] == "same.ks"]
+            assert len(set(keys)) == 2
+            assert [call("preview", name=k)["result"]["textContent"] for k in keys] == ["first", "second"]
+            archive(root / "replacement.zip", {"changed.txt": "new"})
+            os.replace(root / "replacement.zip", root / "duplicates.zip")
+            new = call("refresh")["result"]
+            assert new["sessionId"] != items["sessionId"]
+            assert [e["name"] for e in new["entries"]] == ["changed.txt"]
+            assert not call("preview", name=keys[1])["ok"]
+            print("  [PASS] RPC refresh reopens a replaced archive and rejects old row keys")
             call("navigate", path=str(root / "boundary.zip"))
             preview = call("preview", name="boundary.ks")["result"]
             assert preview["truncated"] and preview["textContent"] == "a" * (512 * 1024 - 1)
@@ -189,5 +241,6 @@ if __name__ == "__main__":
         os.chdir(root)
         check_navigation(root, runner)
         check_files(root)
+        check_collisions()
         check_audio()
         check_rpc(root)

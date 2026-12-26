@@ -28,7 +28,7 @@ struct ContentView: View {
             }
             HSplitView {
                 browser
-                    .frame(minWidth: 346, idealWidth: 450, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 398, idealWidth: 450, maxWidth: .infinity, maxHeight: .infinity)
                 if vm.showInspector {
                     PreviewInspectorView(vm: vm)
                         .frame(minWidth: 340, idealWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
@@ -64,8 +64,7 @@ struct ContentView: View {
         .onChange(of: vm.canBrowse) { _, ready in
             if ready { vm.openPendingItem() }
         }
-        .onChange(of: vm.selectedEntryIDs) { _, _ in vm.selectionDidChange() }
-        .onChange(of: vm.showInspector) { _, _ in vm.selectionDidChange() }
+        .onChange(of: vm.previewTarget) { _, _ in vm.selectionDidChange() }
         .onChange(of: vm.focusFilter) { _, _ in focus = .search }
         .onChange(of: vm.editLocation) { _, editing in
             if editing {
@@ -150,7 +149,10 @@ struct ContentView: View {
                     .onSubmit {
                         let target = path
                         vm.editLocation = false
-                        Task { await vm.submitLocation(target) }
+                        Task {
+                            await vm.submitLocation(target)
+                            if !vm.editLocation { focus = .list }
+                        }
                     }
                     .onExitCommand { vm.editLocation = false }
             } else {
@@ -245,7 +247,7 @@ struct ContentView: View {
                         .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(min: 76, ideal: 90, max: 130).customizationID("size")
                 TableColumn("Offset", value: \.offset) { item in
-                    Text(item.formattedOffset).font(.callout.monospaced())
+                    Text(item.formattedOffset).font(.callout.monospaced()).help(item.formattedOffset)
                 }.width(100).defaultVisibility(.hidden).customizationID("offset")
             }
             .alternatingRowBackgrounds(.enabled)
@@ -256,6 +258,11 @@ struct ContentView: View {
                 if ids.count == 1, let entry = vm.tableRows.first(where: { ids.contains($0.id) }) {
                     Task { await vm.enterEntry(entry) }
                 }
+            }
+            .onKeyPress(keys: [.return]) { press in
+                guard press.modifiers.isEmpty, let item = vm.focusedEntry else { return .ignored }
+                Task { await vm.enterEntry(item) }
+                return .handled
             }
             .onKeyPress(.space) {
                 let index = vm.tableRows.firstIndex { vm.selectedEntryIDs.contains($0.id) } ?? -1
@@ -277,6 +284,9 @@ struct ContentView: View {
             .onKeyPress("+") { vm.showingMaskSheet = true; return .handled }
             .onChange(of: vm.selectedEntryIDs) { _, ids in
                 if ids.count == 1, let id = ids.first { proxy.scrollTo(id) }
+            }
+            .onChange(of: vm.listing?.sessionId) { _, _ in
+                if let first = vm.selectedEntries.first { proxy.scrollTo(first.id) }
             }
             .disabled(!vm.canBrowse)
             .overlay {
@@ -311,7 +321,7 @@ struct ContentView: View {
                 Task { await vm.requestExtract() }
             }.disabled(ids == [EntryItem.parent.id] || (ids.isEmpty && vm.isFiltering && vm.visibleFileIDs.isEmpty))
         }
-        if items.contains(where: { !$0.isDirectory }) {
+        if items.contains(where: \.canConvertMedia) {
             Button("Convert Selected…") {
                 vm.selectedEntryIDs = ids
                 vm.showingConvertSheet = true
@@ -396,7 +406,14 @@ struct MaskSheet: View {
         let matches = vm.matches(mask: mask)
         VStack(alignment: .leading, spacing: 12) {
             Text("Select by Mask").font(.headline)
-            TextField("File name pattern", text: $mask).focused($editing)
+            HStack {
+                TextField("File name pattern", text: $mask).focused($editing).onSubmit(applyMask)
+                Menu("Extensions") {
+                    ForEach(vm.availableMasks, id: \.self) { pattern in
+                        Button(pattern) { mask = pattern }
+                    }
+                }.fixedSize()
+            }
             Text("Use * for any characters and ? for one character. For example, *.png")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
@@ -404,12 +421,15 @@ struct MaskSheet: View {
                 else { Text("\(matches.count) matches").monospacedDigit() }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add to Selection") {
-                    vm.selectedEntryIDs.remove(EntryItem.parent.id)
-                    vm.selectedEntryIDs.formUnion(matches.map(\.id))
-                    dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(matches.isEmpty)
+                Button("Add to Selection", action: applyMask)
+                    .keyboardShortcut(.defaultAction).disabled(matches.isEmpty)
             }
         }.padding(20).frame(width: 420).onAppear { editing = true }
+    }
+
+    private func applyMask() {
+        // A default keyboard action can outlive the body that installed it.
+        // Always resolve the live field value, not the initial *.* match list.
+        if vm.addSelection(matching: mask) { dismiss() }
     }
 }

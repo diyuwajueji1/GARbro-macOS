@@ -303,6 +303,10 @@ namespace GameRes
     {
         protected readonly ArcFile                      m_arc;
         protected readonly Dictionary<string, Entry>    m_dir;
+        // Keep the original case-insensitive fallback for games that rely on it.
+        // Only colliding keys need an additional exact-name index.
+        private readonly Dictionary<string, Entry> m_exact = new Dictionary<string, Entry> (StringComparer.Ordinal);
+        private readonly Dictionary<string, List<Entry>> m_repeated = new Dictionary<string, List<Entry>> (StringComparer.Ordinal);
 
         public ArcFile Source { get { return m_arc; } }
 
@@ -314,14 +318,50 @@ namespace GameRes
             m_dir = new Dictionary<string, Entry> (arc.Dir.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var entry in arc.Dir)
             {
-                if (!m_dir.ContainsKey (entry.Name))
+                Entry first;
+                if (!TryFindEntry (entry.Name, out first))
                     m_dir.Add (entry.Name, entry);
+                else if (first.Name != entry.Name)
+                    m_exact.Add (entry.Name, entry);
+                else
+                {
+                    List<Entry> group;
+                    if (!m_repeated.TryGetValue (entry.Name, out group))
+                        m_repeated.Add (entry.Name, group = new List<Entry> { first });
+                    group.Add (entry);
+                }
                 string alt = entry.Name.IndexOf ('\\') >= 0
                     ? entry.Name.Replace ('\\', '/')
                     : entry.Name.Replace ('/', '\\');
                 if (alt != entry.Name && !m_dir.ContainsKey (alt))
                     m_dir.Add (alt, entry);
             }
+        }
+
+        protected bool TryFindEntry (string name, out Entry entry)
+        {
+            if (m_exact.TryGetValue (name, out entry))
+                return true;
+            if (!m_dir.TryGetValue (name, out entry))
+                return false;
+            if (m_exact.Count != 0 && entry.Name != name)
+            {
+                // A Windows-style alias can also match several case variants.
+                string alt = name.IndexOf ('\\') >= 0 ? name.Replace ('\\', '/') : name.Replace ('/', '\\');
+                Entry exact;
+                if (alt != name && m_exact.TryGetValue (alt, out exact))
+                    entry = exact;
+            }
+            return true;
+        }
+
+        public void AddEntriesWithSameName (List<Entry> result, Entry entry)
+        {
+            List<Entry> group;
+            if (m_repeated.TryGetValue (entry.Name, out group))
+                result.AddRange (group);
+            else
+                result.Add (entry);
         }
 
         public bool FileExists (string filename)
@@ -405,7 +445,7 @@ namespace GameRes
         public override Entry FindFile (string filename)
         {
             Entry entry = null;
-            if (!m_dir.TryGetValue (filename, out entry))
+            if (!TryFindEntry (filename, out entry))
                 throw new FileNotFoundException ("Unable to find the specified file.", filename);
             return entry;
         }
@@ -471,14 +511,48 @@ namespace GameRes
         public override Entry FindFile (string filename)
         {
             Entry entry = null;
-            if (m_dir.TryGetValue (filename, out entry))
+            if (TryFindEntry (filename, out entry))
                 return entry;
-            if (m_dir.TryGetValue (CombinePath (CurrentDirectory, filename), out entry))
+            if (TryFindEntry (CombinePath (CurrentDirectory, filename), out entry))
                 return entry;
-            var dir_name = filename + PathDelimiter;
-            if (m_dir.Keys.Any (n => n.StartsWith (dir_name, StringComparison.OrdinalIgnoreCase)))
-                return new SubDirEntry (filename);
+            var directory = ResolveDirectory (filename);
+            if (directory != null)
+                return new SubDirEntry (directory);
             throw new FileNotFoundException ("Unable to find the specified file.", filename);
+        }
+
+        // Treat both slash styles as separators, but never merge differently
+        // cased directories. A loose lookup resolves to one actual spelling.
+        static bool IsInDirectory (string name, string path, StringComparison comparison = StringComparison.Ordinal)
+        {
+            if (name.Length <= path.Length)
+                return false;
+            int start = 0;
+            while (true)
+            {
+                int end = path.IndexOfAny (m_path_delimiters, start);
+                if (end < 0) end = path.Length;
+                if ((name[end] != '/' && name[end] != '\\')
+                    || string.Compare (name, start, path, start, end - start, comparison) != 0)
+                    return false;
+                if (end == path.Length) return true;
+                start = end + 1;
+            }
+        }
+
+        private string ResolveDirectory (string path)
+        {
+            path = path.TrimEnd (m_path_delimiters);
+            if (path.Length == 0) return null;
+            string fallback = null;
+            foreach (var file in m_arc.Dir)
+            {
+                if (IsInDirectory (file.Name, path))
+                    return path;
+                if (fallback == null && IsInDirectory (file.Name, path, StringComparison.OrdinalIgnoreCase))
+                    fallback = file.Name.Substring (0, path.Length);
+            }
+            return fallback;
         }
 
         static readonly Regex path_re = new Regex (@"\G[/\\]?([^/\\]+)([/\\])");
@@ -490,7 +564,7 @@ namespace GameRes
             if (!string.IsNullOrEmpty (root_dir))
                 root_dir += PathDelimiter;
 
-            var subdirs = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
+            var subdirs = new HashSet<string> (StringComparer.Ordinal);
             foreach (var entry in dir)
             {
                 var match = path_re.Match (entry.Name, root_dir.Length);
@@ -514,10 +588,8 @@ namespace GameRes
         {
             if (0 == m_cwd.Length)
                 return m_arc.Dir;
-            var path = m_cwd + PathDelimiter;
-            return from file in m_arc.Dir
-                   where file.Name.StartsWith (path, StringComparison.OrdinalIgnoreCase)
-                   select file;
+            var path = m_cwd;
+            return m_arc.Dir.Where (file => IsInDirectory (file.Name, path));
         }
 
         public override IEnumerable<Entry> GetFiles (string pattern)
@@ -533,8 +605,9 @@ namespace GameRes
             }
             else
             {
-                path += PathDelimiter;
-                return m_arc.Dir.Where (f => f.Name.StartsWith (path, StringComparison.OrdinalIgnoreCase)
+                path = ResolveDirectory (path);
+                if (path == null) return Enumerable.Empty<Entry>();
+                return m_arc.Dir.Where (f => IsInDirectory (f.Name, path)
                                              && glob.IsMatch (Path.GetFileName (f.Name)));
             }
         }
@@ -550,10 +623,7 @@ namespace GameRes
                     continue;
                 else // add all files contained within directory, recursive
                 {
-                    var dir_name = entry.Name+PathDelimiter;
-                    result.AddRange (from file in m_arc.Dir
-                                     where file.Name.StartsWith (dir_name, StringComparison.OrdinalIgnoreCase)
-                                     select file);
+                    result.AddRange (m_arc.Dir.Where (file => IsInDirectory (file.Name, entry.Name)));
                 }
             }
             return result;
@@ -596,9 +666,8 @@ namespace GameRes
             string new_path = string.Join (PathDelimiter, cur_dir);
             if (0 != new_path.Length)
             {
-                var dir_name = new_path + PathDelimiter;
-                var entry = m_arc.Dir.FirstOrDefault (e => e.Name.StartsWith (dir_name, StringComparison.OrdinalIgnoreCase));
-                if (null == entry)
+                new_path = ResolveDirectory (new_path);
+                if (new_path == null)
                     throw new DirectoryNotFoundException();
             }
             m_cwd = new_path;

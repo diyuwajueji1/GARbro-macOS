@@ -459,10 +459,8 @@ NextEntry:
                     else
                         name = name.Replace (@"\", "/");
                     if (!used_names.Add (name))
-                    {
-                        Trace.WriteLine ("duplicate name", entry.Name);
-                        continue;
-                    }
+                        throw new InvalidDataException ("Duplicate XP3 entry: " + name
+                            + ". Retain folder structure or rename the source files.");
 
                     var xp3entry = new Xp3Entry {
                         Name            = name,

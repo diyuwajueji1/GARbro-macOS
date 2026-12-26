@@ -1,6 +1,7 @@
 // GARbro-macOS - Asynchronous, cancelable JSON-RPC client managing bundled garbro-cli --server
 // Licensed under GPL-2.0-only (see LICENSE in repository root).
 
+import Darwin
 import Foundation
 
 enum EngineError: LocalizedError {
@@ -24,13 +25,12 @@ enum EngineError: LocalizedError {
 final class EngineClient: @unchecked Sendable {
     private var process: Process?
     private var stdinHandle: FileHandle?
-    private var stdoutHandle: FileHandle?
-    private let writeLock = NSLock()
+    private let writeQueue = DispatchQueue(label: "GARbro.engine.stdin")
     private let stateLock = NSLock()
 
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
     private var readyContinuation: CheckedContinuation<EngineStatus, Error>?
-    private var cachedStatus: EngineStatus?
+    private var terminalError: Error?
 
     var onProgress: (@Sendable (ProgressUpdate) -> Void)?
     var onParameterRequest: (@Sendable (ActiveParameterPrompt) -> Void)?
@@ -38,7 +38,7 @@ final class EngineClient: @unchecked Sendable {
 
     private var stderrBuffer = ""
 
-    func start() async throws -> EngineStatus {
+    func start(timeout: TimeInterval = 30) async throws -> EngineStatus {
         let (execURL, args) = try locateEngineExecutable()
 
         let proc = Process()
@@ -63,9 +63,11 @@ final class EngineClient: @unchecked Sendable {
         }
         proc.environment = env
 
-        self.process = proc
-        self.stdinHandle = inPipe.fileHandleForWriting
-        self.stdoutHandle = outPipe.fileHandleForReading
+        // A child that closes stdin must produce a write error, not SIGPIPE in the app.
+        let input = inPipe.fileHandleForWriting
+        guard fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
 
         // Drain stderr asynchronously for diagnostics without blocking
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -74,64 +76,78 @@ final class EngineClient: @unchecked Sendable {
                 handle.readabilityHandler = nil
                 return
             }
-            if let text = String(data: data, encoding: .utf8) {
-                self?.stateLock.lock()
-                if (self?.stderrBuffer.count ?? 0) < 8192 {
-                    self?.stderrBuffer.append(text)
+            if let self, let text = String(data: data, encoding: .utf8) {
+                self.stateLock.withLock {
+                    self.stderrBuffer.append(contentsOf: text.prefix(8192 - self.stderrBuffer.count))
                 }
-                self?.stateLock.unlock()
             }
-        }
-
-        // Dedicated reader thread for line-delimited JSON
-        let readerHandle = outPipe.fileHandleForReading
-        Thread.detachNewThread { [weak self] in
-            self?.readLoop(handle: readerHandle)
         }
 
         proc.terminationHandler = { [weak self] p in
             guard let self else { return }
-            self.stateLock.lock()
-            let errText = self.stderrBuffer
-            let continuations = self.pending
-            self.pending.removeAll()
-            let readyCont = self.readyContinuation
-            self.readyContinuation = nil
-            self.stateLock.unlock()
-
-            let exitErr = EngineError.rpcFailed(
+            let errText = self.stateLock.withLock { self.stderrBuffer }
+            self.finish(EngineError.rpcFailed(
                 code: "engine_exited",
                 message: "Engine exited with status \(p.terminationStatus). \(errText)"
-            )
-            readyCont?.resume(throwing: exitErr)
-            for (_, cont) in continuations {
-                cont.resume(throwing: exitErr)
-            }
+            ))
             self.onEngineExit?(p.terminationStatus, errText)
         }
 
-        try proc.run()
-
+        // The waiter must exist before run() can trigger a termination callback.
         return try await withCheckedThrowingContinuation { cont in
             stateLock.lock()
-            if let status = cachedStatus {
+            guard process == nil, terminalError == nil else {
                 stateLock.unlock()
-                cont.resume(returning: status)
-            } else {
-                readyContinuation = cont
-                stateLock.unlock()
+                cont.resume(throwing: EngineError.rpcFailed(code: "already_started", message: "Engine already started."))
+                return
+            }
+            process = proc
+            stdinHandle = input
+            readyContinuation = cont
+            stateLock.unlock()
+            do {
+                try proc.run()
+            } catch {
+                finish(error)
+                return
+            }
+            let reader = outPipe.fileHandleForReading
+            Thread.detachNewThread { [weak self] in self?.readLoop(handle: reader) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+                self?.finish(EngineError.rpcFailed(code: "startup_timeout", message: "Engine startup timed out."),
+                             onlyIfStarting: true)
+            }
+        }
+    }
+
+    // Exit, EOF, timeout and broken pipes can race. Only one may resume each waiter.
+    private func finish(_ error: Error, onlyIfStarting: Bool = false) {
+        stateLock.lock()
+        guard terminalError == nil, !onlyIfStarting || readyContinuation != nil else {
+            stateLock.unlock()
+            return
+        }
+        terminalError = error
+        let startup = readyContinuation
+        readyContinuation = nil
+        let calls = pending
+        pending.removeAll()
+        let proc = process
+        stdinHandle = nil
+        stateLock.unlock()
+
+        startup?.resume(throwing: error)
+        for call in calls.values { call.resume(throwing: error) }
+        if let proc, proc.isRunning {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                if proc.isRunning { proc.terminate() }
             }
         }
     }
 
     func stop() {
         sendRawJSON(["type": "shutdown"])
-        if let proc = process, proc.isRunning {
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-                if proc.isRunning { proc.terminate() }
-            }
-        }
-        process = nil
+        finish(EngineError.notRunning)
     }
 
     func cancelOperation(id: String) {
@@ -148,16 +164,14 @@ final class EngineClient: @unchecked Sendable {
         sendRawJSON(payload)
     }
 
-    @discardableResult
-    func call<T: Decodable>(
+    // The engine cancels older previews in arrival order. Enqueue on the
+    // caller's main actor before suspending, then decode off the UI thread.
+    @MainActor @discardableResult
+    func call<T: Decodable & Sendable>(
         method: String,
         params: [String: Any] = [:],
         requestId: String = UUID().uuidString
     ) async throws -> T {
-        guard let proc = process, proc.isRunning else {
-            throw EngineError.notRunning
-        }
-
         let payload: [String: Any] = [
             "type": "request",
             "id": requestId,
@@ -167,11 +181,26 @@ final class EngineClient: @unchecked Sendable {
 
         let resultData: Data = try await withCheckedThrowingContinuation { cont in
             stateLock.lock()
+            guard terminalError == nil, stdinHandle != nil, readyContinuation == nil else {
+                let error = terminalError ?? EngineError.notRunning
+                stateLock.unlock()
+                cont.resume(throwing: error)
+                return
+            }
+            guard pending[requestId] == nil else {
+                stateLock.unlock()
+                cont.resume(throwing: EngineError.rpcFailed(code: "duplicate_id", message: "Duplicate request ID."))
+                return
+            }
             pending[requestId] = cont
             stateLock.unlock()
             sendRawJSON(payload)
         }
 
+        return try await decodeResponse(resultData)
+    }
+
+    private func decodeResponse<T: Decodable & Sendable>(_ resultData: Data) async throws -> T {
         do {
             let decoder = JSONDecoder()
             return try decoder.decode(T.self, from: resultData)
@@ -182,52 +211,67 @@ final class EngineClient: @unchecked Sendable {
     }
 
     private func sendRawJSON(_ obj: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
-              var line = String(data: data, encoding: .utf8) else { return }
-        line.append("\n")
-        guard let bytes = line.data(using: .utf8) else { return }
-
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        try? stdinHandle?.write(contentsOf: bytes)
+        guard let input = stateLock.withLock({ stdinHandle }) else { return }
+        guard JSONSerialization.isValidJSONObject(obj),
+              var bytes = try? JSONSerialization.data(withJSONObject: obj) else {
+            finish(EngineError.rpcFailed(code: "invalid_request", message: "Could not encode engine request."))
+            return
+        }
+        bytes.append(0x0A)
+        // A full pipe must not block the main thread when canceling or quitting.
+        writeQueue.async { [weak self, bytes] in
+            do { try input.write(contentsOf: bytes) }
+            catch { self?.finish(error) }
+        }
     }
 
     private func readLoop(handle: FileHandle) {
         var buffer = Data()
         while true {
             let chunk = handle.availableData
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
-
-            while let newlineIdx = buffer.firstIndex(of: 0x0A) {
-                let lineData = buffer.subdata(in: 0..<newlineIdx)
-                buffer.removeSubrange(0...newlineIdx)
-                if !lineData.isEmpty {
-                    handleLine(lineData)
-                }
+            if chunk.isEmpty {
+                finish(EngineError.rpcFailed(code: "engine_eof", message: "Engine closed its output stream."))
+                return
             }
+            // A directory listing can span hundreds of reads. Scan each byte only once.
+            var start = chunk.startIndex
+            while let newline = chunk[start...].firstIndex(of: 0x0A) {
+                buffer.append(contentsOf: chunk[start..<newline])
+                if !buffer.isEmpty {
+                    handleLine(buffer)
+                    buffer.removeAll(keepingCapacity: buffer.count <= 65_536)
+                }
+                start = chunk.index(after: newline)
+            }
+            buffer.append(contentsOf: chunk[start...])
         }
     }
 
     private func handleLine(_ data: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let msgType = json["type"] as? String else { return }
+              let msgType = json["type"] as? String else {
+            finish(EngineError.decodingFailed("Invalid engine message."))
+            return
+        }
 
         switch msgType {
         case "ready":
-            if let statusObj = json["status"],
-               let statusData = try? JSONSerialization.data(withJSONObject: statusObj),
-               let status = try? JSONDecoder().decode(EngineStatus.self, from: statusData) {
-                stateLock.lock()
-                cachedStatus = status
-                let cont = readyContinuation
-                readyContinuation = nil
-                stateLock.unlock()
-                cont?.resume(returning: status)
+            struct Ready: Decodable { let status: EngineStatus }
+            guard let ready = try? JSONDecoder().decode(Ready.self, from: data) else {
+                finish(EngineError.decodingFailed("Invalid engine status."))
+                return
             }
+            stateLock.lock()
+            let cont = readyContinuation
+            readyContinuation = nil
+            stateLock.unlock()
+            cont?.resume(returning: ready.status)
 
         case "response":
-            guard let id = json["id"] as? String else { return }
+            guard let id = json["id"] as? String else {
+                finish(EngineError.decodingFailed("Missing response ID."))
+                return
+            }
             stateLock.lock()
             let cont = pending.removeValue(forKey: id)
             stateLock.unlock()
@@ -236,7 +280,7 @@ final class EngineClient: @unchecked Sendable {
             let ok = (json["ok"] as? Bool) ?? false
             if ok {
                 if let resultObj = json["result"],
-                   let resultData = try? JSONSerialization.data(withJSONObject: resultObj) {
+                   let resultData = try? JSONSerialization.data(withJSONObject: resultObj, options: .fragmentsAllowed) {
                     cont.resume(returning: resultData)
                 } else {
                     cont.resume(returning: Data("{}".utf8))
@@ -262,8 +306,9 @@ final class EngineClient: @unchecked Sendable {
         case "parameters_request":
             guard let reqId = json["requestId"] as? String,
                   let formObj = json["form"],
-                  let formData = try? JSONSerialization.data(withJSONObject: formObj),
+                  let formData = try? JSONSerialization.data(withJSONObject: formObj, options: .fragmentsAllowed),
                   let form = try? JSONDecoder().decode(ParameterFormDescriptor.self, from: formData) else {
+                finish(EngineError.decodingFailed("Invalid parameter request."))
                 return
             }
             let opId = json["opId"] as? String

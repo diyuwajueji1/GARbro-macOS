@@ -10,7 +10,7 @@ struct PreviewInspectorView: View {
             if let item = vm.focusedEntry, !item.isDirectory {
                 header(item)
                 Divider()
-                if vm.isPreviewLoading {
+                if vm.isPreviewLoading && vm.currentPreview == nil {
                     ProgressView("Loading Preview…").controlSize(.small).frame(maxHeight: .infinity)
                 } else if let preview = vm.currentPreview {
                     content(preview)
@@ -62,10 +62,9 @@ struct PreviewInspectorView: View {
                     Text("Hex").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 if !vm.showHexView {
-                    Picker("Encoding", selection: $vm.selectedEncoding) {
-                        ForEach(TextEncodingOption.allCases) { enc in
-                            Text(localized(enc.label)).tag(enc)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        encodingPicker.fixedSize()
+                        encodingPicker.labelsHidden()
                     }.frame(maxWidth: 225)
                     .onChange(of: vm.selectedEncoding) { _, _ in vm.reloadPreviewEncoding() }
                 }
@@ -73,12 +72,21 @@ struct PreviewInspectorView: View {
             }.controlSize(.small).padding(.horizontal, 12).frame(height: 32)
             Divider()
             NativeMonospaceTextView(text: preview.contents(hex: vm.showHexView))
+                .id(vm.showHexView)
         default:
             VStack(spacing: 8) {
                 Text("Preview Unavailable").font(.headline)
                 if let error = preview.error { Text(error).textSelection(.enabled).foregroundStyle(.secondary) }
             }.padding().frame(maxHeight: .infinity)
         }
+    }
+
+    private var encodingPicker: some View {
+        Picker("Encoding", selection: $vm.selectedEncoding) {
+            ForEach(TextEncodingOption.allCases) { enc in
+                Text(localized(enc.label)).tag(enc)
+            }
+        }.help("Encoding")
     }
 
     private func details(_ item: EntryItem, _ preview: PreviewResult) -> some View {
@@ -216,7 +224,13 @@ private struct ImageCanvas: View {
                         Text("Dark").tag("Dark")
                     }.labelsHidden().fixedSize()
                     Spacer(minLength: 0)
-                    Button("Fit") { scale = nil }.disabled(scale == nil)
+                    if frame.size.width < 410 {
+                        Button { scale = nil } label: {
+                            Label("Fit", systemImage: "arrow.up.left.and.arrow.down.right").labelStyle(.iconOnly)
+                        }.disabled(scale == nil).help("Fit")
+                    } else {
+                        Button("Fit") { scale = nil }.disabled(scale == nil)
+                    }
                     Button("100%") { scale = 1 }.disabled(scale == 1)
                     Button { scale = max(min(fit, 0.01), zoom / 1.25) } label: {
                         Label("Zoom Out", systemImage: "minus.magnifyingglass").labelStyle(.iconOnly)
@@ -299,9 +313,11 @@ struct NativeMonospaceTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         if let textView = scrollView.documentView as? NSTextView, textView.string != text {
+            // An encoding change keeps this text view alive. Stay near the same line.
+            let origin = scrollView.contentView.bounds.origin
             textView.string = text
             textView.setSelectedRange(NSRange(location: 0, length: 0))
-            scrollView.contentView.scroll(to: .zero)
+            scrollView.contentView.scroll(to: origin)
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
     }

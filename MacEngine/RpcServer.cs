@@ -218,6 +218,9 @@ namespace GARbro.MacEngine
                 case "navigate":
                     return engine.NavigateToPath(GetString(p, "path"));
 
+                case "refresh":
+                    return engine.Refresh();
+
                 case "restore":
                     return engine.RestoreLocation(GetStringList(p, "location"));
 

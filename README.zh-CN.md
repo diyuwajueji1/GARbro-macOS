@@ -30,23 +30,30 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 
 ## 浏览资源包
 
-双击列表中的资源包，或把资源包拖入窗口。选中左侧文件即可在右侧预览。双击 `..` 返回上一级。需要查看偏移量时，右键点按表头，勾选“偏移量”。
+双击列表中的资源包，或把资源包拖入窗口。选中左侧文件即可在右侧预览。双击音频文件或按回车可从头播放。双击 `..` 返回上一级。返回或前进时会恢复筛选条件和所选项目。需要查看偏移量时，右键点按表头，勾选“偏移量”。
 
 | 操作 | 快捷键 |
 | --- | --- |
 | 打开资源包或文件夹 | ⌘O |
 | 编辑路径 | ⌘L |
 | 打开所选项目 / 返回上一级 | 回车 / ⌘↑ |
-| 返回 / 前进 | ⌘[ / ⌘] |
+| 返回 / 前进 | ⌘[ 或退格键 / ⌘] |
 | 在列表中选择下一项 | 空格 |
-| 按通配符追加选择，如 `*.png` | ⇧⌘M |
+| 按名称筛选 | ⌥⌘F |
+| 按通配符追加选择，如 `*.png` | + 或 ⇧⌘M |
 | 创建资源包 | F3 或 ⇧⌘N |
 | 提取 | F4 或 ⌘E |
 | 刷新 | F5 或 ⌘R |
 | 转换所选文件 | F6 或 ⇧⌘K |
 | 显示或隐藏预览 | ⌥⌘P |
 
+“按通配符选择”会列出当前列表中的扩展名。选好模式后，匹配的文件会追加到已有选择中。
+
 筛选后未选中任何项目时，“提取”默认只处理当前列表中匹配的文件。选中文件夹时，会一并提取其中的全部文件，包括不符合筛选条件的文件。提取前可在对话框中确认范围。
+
+列表中的同名文件会标上序号。按通配符选择或复制文件名时，使用包内的原始文件名。若其他程序替换了正在浏览的资源包，按 F5 或 ⌘R 可从磁盘重新读取。
+
+在“格式与设置”中可更改文件名编码、JPEG 压缩质量等选项。点按“保存”后，应用和命令行工具会在下次启动时读取同一份设置。设置文件位于 `~/Library/Application Support/GARbro/FormatSettings.json`。
 
 ## 命令行
 
@@ -54,6 +61,7 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 "$cli" status
+"$cli" settings
 "$cli" formats --type archive --writable
 "$cli" list game.zip --json
 "$cli" extract game.zip -o scripts --filter '*.ks'
@@ -61,11 +69,13 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 "$cli" create output.zip --format ZIP ./assets
 ```
 
-`extract` 以当前工作目录为基准解析相对路径，默认跳过已有文件。指定 `--overwrite` 可覆盖已有文件。筛选无匹配项时不写入文件。使用 `--flat` 忽略目录结构时，同批次的重名文件会自动添加序号。
+`extract` 以当前工作目录为基准解析相对路径，默认跳过已有文件。指定 `--overwrite` 可覆盖已有文件。筛选无匹配项时不写入文件。同批次的输出文件重名时会自动添加序号，即使指定了 `--overwrite` 也会保留两份。
 
-`create` 仅在写入成功后替换目标资源包。操作取消或写入失败时保留原文件。
+`--filter '*.ks'` 和 `--filter='*.ks'` 等效。也可以重复指定 `--entry` 按路径提取。两种选项不能混用。包内同一路径出现多次时，`--entry` 会提取所有同名条目。
 
-通过 `--server` 使用 JSON-RPC 时，`extract` 请求须包含当前目录列表返回的 `sessionId`。省略 `entries` 表示提取整个目录，传入空数组表示不提取任何文件。
+`create` 仅在写入成功后替换目标资源包。操作取消或写入失败时保留原文件。创建 XP3 时，如果不同目录中有同名文件，请保留目录结构。
+
+通过 `--server` 使用 JSON-RPC 时，`extract` 请求须包含当前目录列表返回的 `sessionId`。省略 `entries` 表示提取整个目录，传入空数组表示不提取任何文件。对于带有 `selectionKey` 的条目，预览、打开和提取时请用该值代替 `name`。刷新后需重新获取列表中的标识。
 
 ## 构建与测试
 
@@ -77,7 +87,7 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 ./scripts/package-release.sh local
 ```
 
-构建产物为 `dist/GARbro.app` 和 `dist/engine/garbro-cli`。打包脚本会重新创建 `dist/release/`，生成 DMG、命令行压缩包和 SHA-256 校验文件。
+构建产物为 `dist/GARbro.app` 和 `dist/engine/garbro-cli`。打包脚本会挂载 DMG、解压命令行工具，校验签名并运行两个包中的引擎。通过后，发行包和 SHA-256 校验文件写入 `dist/release/`。
 
 macOS 版源码位于 [MacApp](MacApp/) 和 [MacEngine](MacEngine/)。[原版图形界面](GUI/)和 `GARbro.sln` 用于 Windows 版构建。
 

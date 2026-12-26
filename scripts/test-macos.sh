@@ -30,13 +30,18 @@ fi
 echo ""
 echo "=== 2. Verify Formats.dat Populated Known Game Schemes ==="
 for tag in XP3 INT YPF NPA PACK/QLIE WAR; do
-    count=$("${CLI_CMD[@]}" params "$tag" | grep -c '"label"' || true)
+    count=$("${CLI_CMD[@]}" params "$tag" | awk '/"label"/ { n++ } END { print n+0 }')
+    [[ "$count" -gt 0 ]] || { echo "No parameters for $tag" >&2; exit 1; }
     printf "  %-10s : %d option/field entries\n" "$tag" "$count"
 done
 
 echo ""
 echo "=== 3. Verify ArcExtra (Experimental) Handlers Registered ==="
-"${CLI_CMD[@]}" formats | grep -E 'WEBP|OPUS|RGSSAD|RPGMVP|RPGMVO|IPT|SXSTORAGE|EXE'
+formats=$("${CLI_CMD[@]}" formats)
+for tag in WEBP OPUS RGSSAD RPGMVP RPGMVO IPT SXSTORAGE EXE; do
+    printf '%s\n' "$formats" | awk -v tag="$tag" '$3 == tag { print; found=1 } END { exit !found }' ||
+        { echo "Missing format $tag" >&2; exit 1; }
+done
 
 echo ""
 echo "=== 4. Automated End-to-End Archive, Image, Audio, ArcExtra, Security & RPC Tests ==="
@@ -404,6 +409,14 @@ if [[ -d "$APP_BUNDLE" ]]; then
     test -s "$NOTICES/OggVorbisEncoder.txt"
     test -s "$NOTICES"/NVorbis-*-LICENSE
     test -s "$NOTICES"/Microsoft.NETCore.App.Runtime.*-THIRD-PARTY-NOTICES.TXT
+    python3 - "$APP_BUNDLE" "$ROOT_DIR" <<'PY'
+import os, pathlib, sys
+bundle = pathlib.Path(sys.argv[1]) / "Contents"
+root = os.fsencode(os.path.realpath(sys.argv[2]) + os.sep)
+for file in [bundle / "MacOS/GARbro", *(bundle / "Resources/engine").glob("*")]:
+    if file.is_file() and (file.suffix == ".pdb" or root in file.read_bytes()):
+        raise SystemExit(f"Build path or debug database in release: {file.name}")
+PY
     echo "  [PASS] GARbro.app deep strict codesign and bundled resources verified!"
 fi
 
@@ -411,6 +424,16 @@ echo ""
 echo "=== 6. File operations, navigation, cancellation and audio ==="
 CHECK_DIR="$(mktemp -d)"
 trap 'rm -rf "$CHECK_DIR"' EXIT
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
+    "$ROOT_DIR"/MacApp/Sources/GARbroApp/{Models,EngineClient}.swift \
+    "$ROOT_DIR/Tests/EngineClientChecks.swift" -o "$CHECK_DIR/EngineClientChecks"
+"$CHECK_DIR/EngineClientChecks"
+swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
+    "$ROOT_DIR"/MacApp/Sources/GARbroApp/{Models,EngineClient,AppViewModel}.swift \
+    "$ROOT_DIR/Tests/PreviewChecks.swift" -o "$CHECK_DIR/PreviewChecks"
+"$CHECK_DIR/PreviewChecks"
+python3 "$ROOT_DIR/Tests/settings.py" "${CLI_CMD[@]}"
+python3 "$ROOT_DIR/Tests/cli_args.py" "${CLI_CMD[@]}"
 RUNNER=""
 if [[ "${#CLI_CMD[@]}" -eq 1 ]]; then
     RUNNER="$CHECK_DIR/NavigationChecks"

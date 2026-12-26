@@ -6,12 +6,41 @@ import SwiftUI
 
 // MARK: - Dynamic Format Parameters / Encryption Scheme Sheet
 
+// Filtering is not a selection. Track the exact row as multiple labels may
+// legitimately carry the same value.
+private struct ParameterChoices {
+    var filters: [String: String] = [:]
+    var selected: [String: ParameterOption] = [:]
+
+    private func query(_ key: String) -> String {
+        (filters[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func shown(_ field: ParameterField) -> [ParameterOption] {
+        let options = field.options ?? []
+        let term = query(field.key)
+        guard !term.isEmpty else { return options }
+        return options.filter {
+            $0.label.localizedCaseInsensitiveContains(term) || $0.value.localizedCaseInsensitiveContains(term)
+                || ($0.label == "no encryption" && localized($0.label).localizedCaseInsensitiveContains(term))
+        }
+    }
+
+    func needsSelection(_ fields: [ParameterField]) -> Bool {
+        fields.contains { field in
+            guard !query(field.key).isEmpty else { return false }
+            guard let choice = selected[field.key] else { return true }
+            return !shown(field).contains(choice)
+        }
+    }
+}
+
 struct ParameterPromptSheet: View {
     let prompt: ActiveParameterPrompt
     let onSubmit: (Bool, [String: String]) -> Void
 
     @ViewState private var values: [String: String] = [:]
-    @ViewState private var searchFilters: [String: String] = [:]
+    @ViewState private var choices = ParameterChoices()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -35,14 +64,7 @@ struct ParameterPromptSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(prompt.form.fields) { field in
-                        ParameterFieldEditor(
-                            field: field,
-                            values: $values,
-                            searchFilter: Binding(
-                                get: { searchFilters[field.key] ?? "" },
-                                set: { searchFilters[field.key] = $0 }
-                            )
-                        )
+                        ParameterFieldEditor(field: field, values: $values, choices: $choices)
                     }
                 }
                 .padding(.vertical, 4)
@@ -52,6 +74,9 @@ struct ParameterPromptSheet: View {
             Divider()
 
             HStack {
+                if choices.needsSelection(prompt.form.fields) {
+                    Text("Choose a result or clear the filter.").font(.callout)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     onSubmit(false, [:])
@@ -59,8 +84,10 @@ struct ParameterPromptSheet: View {
                 .keyboardShortcut(.cancelAction)
 
                 Button("Continue") {
+                    guard !choices.needsSelection(prompt.form.fields) else { return }
                     onSubmit(true, values)
                 }
+                .disabled(choices.needsSelection(prompt.form.fields))
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
@@ -75,82 +102,72 @@ struct ParameterPromptSheet: View {
     }
 }
 
-struct ParameterFieldEditor: View {
+private struct ParameterFieldEditor: View {
     let field: ParameterField
     @Binding var values: [String: String]
-    @Binding var searchFilter: String
+    @Binding var choices: ParameterChoices
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             switch field.kind {
             case "choice":
                 let allOptions = field.options ?? []
+                let shown = choices.shown(field)
                 HStack {
-                    Text(field.label).font(.subheadline.weight(.medium))
+                    Text(localized(field.label)).font(.subheadline.weight(.medium))
                     Spacer()
                     if allOptions.count > 12 {
-                        Text("\(filteredOptions(allOptions).count)/\(allOptions.count)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        Text("\(shown.count)/\(allOptions.count)").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 if allOptions.count > 12 {
-                    TextField("Filter by title or scheme", text: $searchFilter)
-                        .textFieldStyle(.roundedBorder)
-                    let shown = filteredOptions(allOptions)
-                    List(shown, id: \.self) { opt in
-                        let isSelected = (values[field.key] ?? "") == opt.value
-                        HStack {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(opt.label)
-                                    .font(.body)
-                                if let detail = opt.detail, !detail.isEmpty, detail != opt.label {
-                                    Text(detail)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
+                    HStack {
+                        TextField("Filter by title or scheme", text: Binding(
+                            get: { choices.filters[field.key] ?? "" },
+                            set: { choices.filters[field.key] = $0 }
+                        ))
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                let current = choices.shown(field)
+                                if current.count == 1 { select(current[0]) }
                             }
-                            Spacer()
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
-                            }
+                        if choices.filters[field.key]?.isEmpty == false {
+                            Button("Clear") { choices.filters[field.key] = nil }
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            values[field.key] = opt.value
-                            if let linked = field.linkedTargetKey, !linked.isEmpty {
-                                values[linked] = opt.value
+                    }
+                    List(shown, id: \.self, selection: selection(in: shown)) { option in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(option.label == "no encryption" ? localized(option.label) : option.label)
+                            if let detail = option.detail, !detail.isEmpty, detail != option.label {
+                                Text(detail).font(.caption2).foregroundStyle(.secondary)
                             }
-                        }
+                        }.tag(option)
                     }
                     .listStyle(.bordered)
                     .frame(height: 170)
+                    .overlay {
+                        if shown.isEmpty { Text("No matching options").foregroundStyle(.secondary) }
+                    }
                 } else {
-                    Picker(field.label, selection: Binding(
+                    Picker(localized(field.label), selection: Binding(
                         get: { values[field.key] ?? field.defaultValue ?? "" },
-                        set: { newVal in
-                            values[field.key] = newVal
-                            if let linked = field.linkedTargetKey, !linked.isEmpty {
-                                values[linked] = newVal
-                            }
+                        set: { newValue in
+                            if let option = allOptions.first(where: { $0.value == newValue }) { select(option) }
                         }
                     )) {
-                        ForEach(allOptions) { opt in
-                            Text(opt.label).tag(opt.value)
-                        }
+                        ForEach(allOptions) { opt in Text(localized(opt.label)).tag(opt.value) }
                     }
                     .labelsHidden()
                 }
 
             case "boolean":
-                Toggle(field.label, isOn: Binding(
+                Toggle(localized(field.label), isOn: Binding(
                     get: { (values[field.key] ?? field.defaultValue ?? "false").lowercased() == "true" },
                     set: { values[field.key] = $0 ? "true" : "false" }
                 ))
 
             case "filePath":
-                Text(field.label).font(.subheadline.weight(.medium))
+                Text(localized(field.label)).font(.subheadline.weight(.medium))
                 HStack {
                     TextField("Select file…", text: Binding(
                         get: { values[field.key] ?? "" },
@@ -161,7 +178,7 @@ struct ParameterFieldEditor: View {
                         let panel = NSOpenPanel()
                         panel.canChooseFiles = true
                         panel.canChooseDirectories = false
-                        panel.title = field.label
+                        panel.title = localized(field.label)
                         if panel.runModal() == .OK, let url = panel.url {
                             values[field.key] = url.path
                         }
@@ -177,14 +194,14 @@ struct ParameterFieldEditor: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
 
             case "password":
-                SecureField(field.label, text: Binding(
+                SecureField(localized(field.label), text: Binding(
                     get: { values[field.key] ?? "" },
                     set: { values[field.key] = $0 }
                 ))
 
             default:
-                Text(field.label).font(.subheadline.weight(.medium))
-                TextField(field.label, text: Binding(
+                Text(localized(field.label)).font(.subheadline.weight(.medium))
+                TextField(localized(field.label), text: Binding(
                     get: { values[field.key] ?? "" },
                     set: { values[field.key] = $0 }
                 ))
@@ -199,12 +216,24 @@ struct ParameterFieldEditor: View {
         }
     }
 
-    private func filteredOptions(_ options: [ParameterOption]) -> [ParameterOption] {
-        let q = searchFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return options }
-        return options.filter {
-            $0.label.lowercased().contains(q) || $0.value.lowercased().contains(q)
-        }
+    private func select(_ option: ParameterOption) {
+        choices.selected[field.key] = option
+        values[field.key] = option.value
+        if let linked = field.linkedTargetKey, !linked.isEmpty { values[linked] = option.value }
+    }
+
+    private func selection(in shown: [ParameterOption]) -> Binding<ParameterOption?> {
+        Binding(get: {
+            if let option = choices.selected[field.key] {
+                return shown.contains(option) ? option : nil
+            }
+            guard !choices.needsSelection([field]) else { return nil }
+            let value = values[field.key] ?? field.defaultValue ?? ""
+            return shown.first { $0.value == value }
+                ?? (value.isEmpty ? shown.first { $0.value == "no encryption" } : nil)
+        }, set: { option in
+            if let option, shown.contains(option) { select(option) }
+        })
     }
 }
 
@@ -387,12 +416,16 @@ struct ExtractSheet: View {
 struct ConvertMediaSheet: View {
     @Bindable var vm: AppViewModel
     @ViewState private var output = ""
-    @ViewState private var target = "PNG"
+    @ViewState private var chosenTarget: String?
+    private var target: String { chosenTarget ?? vm.suggestedConversion }
     @ViewState private var running = false
     @ViewState private var result: OperationResult?
 
     var body: some View {
-        let files = vm.selectedEntries.filter { !$0.isDirectory }
+        let isAudio = ["WAV", "OGG"].contains(target)
+        let files = vm.selectedEntries.filter { $0.supportsConversion(audio: isAudio) }
+        let images = vm.selectedEntries.contains { $0.supportsConversion(audio: false) }
+        let audio = vm.selectedEntries.contains { $0.supportsConversion(audio: true) }
         VStack(alignment: .leading, spacing: 14) {
             Text("Convert Media").font(.title3.weight(.semibold))
             if files.count == 1 {
@@ -401,14 +434,23 @@ struct ConvertMediaSheet: View {
                 Text("\(files.count) files selected")
             }
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Output format", selection: $target) {
-                    ForEach(["PNG", "BMP", "TGA", "JPEG", "TIFF"], id: \.self) { Text($0).tag($0) }
-                    Divider()
-                    Text("WAV").tag("WAV")
-                    Text("Ogg Vorbis").tag("OGG")
+                Picker("Output format", selection: Binding(get: { target }, set: { chosenTarget = $0 })) {
+                    if images {
+                        ForEach(["PNG", "BMP", "TGA", "JPEG", "TIFF"], id: \.self) { Text($0).tag($0) }
+                    }
+                    if images && audio { Divider() }
+                    if audio {
+                        Text("WAV").tag("WAV")
+                        Text("Ogg Vorbis").tag("OGG")
+                    }
                 }.fixedSize()
                 DestinationField(path: $output)
-                Text("Folders and existing files are skipped.").foregroundStyle(.secondary)
+                if files.count < vm.selectedEntries.count {
+                    Text("Only matching media will be converted. Existing files are skipped.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Folders and existing files are skipped.").foregroundStyle(.secondary)
+                }
             }.disabled(running || result != nil)
             OperationFooter(vm: vm, title: "Convert", running: running,
                             enabled: destination(output).hasPrefix("/") && !files.isEmpty,
@@ -416,7 +458,6 @@ struct ConvertMediaSheet: View {
         }
         .padding(20).frame(width: 490).interactiveDismissDisabled(running)
         .onAppear {
-            target = vm.suggestedConversion
             if let listing = vm.listing, !listing.isVirtual {
                 output = URL(fileURLWithPath: listing.currentPath).appendingPathComponent("converted").path
             } else {
@@ -445,7 +486,7 @@ struct CreateArchiveSheet: View {
     @ViewState private var outputArchivePath = ""
     @ViewState private var creationForm: ParameterFormDescriptor?
     @ViewState private var optionValues: [String: String] = [:]
-    @ViewState private var searchFilters: [String: String] = [:]
+    @ViewState private var choices = ParameterChoices()
     @ViewState private var running = false
     @ViewState private var result: OperationResult?
     @ViewState private var tab = 0
@@ -479,9 +520,13 @@ struct CreateArchiveSheet: View {
             if let error = loadError {
                 Text(error).lineLimit(3).textSelection(.enabled)
             }
+            if choices.needsSelection(creationForm?.fields ?? []) {
+                Text("Choose a result or clear the filter in Format Options.").font(.callout)
+            }
             OperationFooter(vm: vm, title: "Create Archive", running: running,
                             enabled: destination(outputArchivePath).hasPrefix("/") && !inputPaths.isEmpty
-                                && creationForm?.formatTag == selectedFormatTag,
+                                && creationForm?.formatTag == selectedFormatTag
+                                && !choices.needsSelection(creationForm?.fields ?? []),
                             result: $result, start: create)
         }
         .padding(20).frame(width: 570).interactiveDismissDisabled(running)
@@ -501,7 +546,7 @@ struct CreateArchiveSheet: View {
             let form = await vm.fetchCreationForm(formatTag: tag)
             guard !Task.isCancelled, tag == selectedFormatTag else { return }
             creationForm = form
-            searchFilters.removeAll()
+            choices = ParameterChoices()
             optionValues.removeAll()
             for field in form?.fields ?? [] { optionValues[field.key] = field.defaultValue ?? "" }
             if form == nil { loadError = vm.errorBanner }
@@ -537,10 +582,7 @@ struct CreateArchiveSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(form.fields) { field in
-                        ParameterFieldEditor(field: field, values: $optionValues, searchFilter: Binding(
-                            get: { searchFilters[field.key] ?? "" },
-                            set: { searchFilters[field.key] = $0 }
-                        ))
+                        ParameterFieldEditor(field: field, values: $optionValues, choices: $choices)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
             }
@@ -553,6 +595,9 @@ struct CreateArchiveSheet: View {
 
     private func create() {
         let path = destination(outputArchivePath)
+        guard !running, result == nil, path.hasPrefix("/"), !inputPaths.isEmpty,
+              let form = creationForm, form.formatTag == selectedFormatTag,
+              !choices.needsSelection(form.fields) else { return }
         if FileManager.default.fileExists(atPath: path) {
             let alert = NSAlert()
             alert.messageText = localized("Replace the existing archive?")
@@ -620,6 +665,18 @@ struct FormatCatalogSheet: View {
     @ViewState private var selectedTab = 0
     @ViewState private var search = ""
     @ViewState private var typeFilter = "all"
+    @ViewState private var edits: [String: String] = [:]
+    @ViewState private var settingsError: String?
+    @ViewState private var loading = true
+    @ViewState private var saving = false
+
+    private var invalidSetting: SettingInfo? {
+        vm.engineSettings.first { setting in
+            guard let value = edits[setting.name], let min = setting.min, let max = setting.max else { return false }
+            guard let number = Int(value) else { return true }
+            return !(min...max).contains(number)
+        }
+    }
 
     var filteredFormats: [FormatInfo] {
         let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -673,59 +730,110 @@ struct FormatCatalogSheet: View {
                     TableColumn("Extensions", value: \.extensionsText).width(min: 70, max: 140)
                     TableColumn("Description", value: \.description)
                 }
-                .frame(height: 360)
+                .frame(minHeight: 224, idealHeight: 324, maxHeight: 360)
             } else {
-                List {
-                    ForEach(vm.engineSettings) { setting in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(setting.text ?? setting.name).font(.body)
-                                Text("\(setting.formatTag) · \(setting.name)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if setting.valueType == "Boolean" {
-                                Toggle("", isOn: Binding(
-                                    get: { setting.value.lowercased() == "true" },
-                                    set: { val in Task { await vm.updateSetting(name: setting.name, value: val ? "True" : "False") } }
-                                ))
-                                .labelsHidden()
-                            } else if let choices = setting.choices, !choices.isEmpty {
-                                Picker("", selection: Binding(
-                                    get: { setting.value },
-                                    set: { val in Task { await vm.updateSetting(name: setting.name, value: val) } }
-                                )) {
-                                    ForEach(choices, id: \.self) { c in Text(c).tag(c) }
-                                }
-                                .labelsHidden()
-                                .frame(width: 140)
-                            } else {
-                                TextField("", text: Binding(
-                                    get: { setting.value },
-                                    set: { val in Task { await vm.updateSetting(name: setting.name, value: val) } }
-                                ))
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 120)
-                            }
-                        }
-                    }
+                List(vm.engineSettings) { setting in
+                    let value = Binding<String>(
+                        get: { edits[setting.name] ?? setting.value },
+                        set: { newValue in
+                            settingsError = nil
+                            edits[setting.name] = newValue == setting.value ? nil : newValue
+                        })
+                    settingRow(setting, value: value)
                 }
-                .frame(height: 396)
+                .frame(minHeight: 240, idealHeight: 360, maxHeight: 396)
+                .disabled(loading || saving)
+                .overlay { if loading { ProgressView() } }
             }
 
             HStack {
+                if let setting = invalidSetting, let min = setting.min, let max = setting.max {
+                    Text(String(format: localized("Enter a whole number from %d to %d for %@."),
+                                min, max, localized(setting.text ?? setting.name)))
+                        .foregroundStyle(.red)
+                } else if let settingsError {
+                    Text(settingsError).foregroundStyle(.red).textSelection(.enabled)
+                }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
+                if saving { ProgressView().controlSize(.small) }
+                if edits.isEmpty {
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Save") { saveChanges() }.keyboardShortcut(.defaultAction)
+                        .disabled(invalidSetting != nil)
+                }
+            }.disabled(saving)
         }
         .padding(20)
         .frame(width: 720)
-        .onAppear {
-            Task {
-                if vm.allFormats.isEmpty { await vm.refreshFormats() }
-                await vm.refreshSettings()
+        .interactiveDismissDisabled(saving)
+        .task {
+            defer { loading = false }
+            if vm.allFormats.isEmpty { await vm.refreshFormats() }
+            do { try await vm.refreshSettings() }
+            catch { settingsError = error.localizedDescription }
+        }
+    }
+
+    private func settingRow(_ setting: SettingInfo, value: Binding<String>) -> some View {
+        let label = localized(setting.text ?? setting.name)
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                Text("\(setting.formatTag) · \(setting.name)").font(.caption2).foregroundStyle(.secondary)
             }
+            Spacer()
+            if setting.valueType == "Boolean" {
+                Toggle(label, isOn: Binding(
+                    get: { value.wrappedValue.lowercased() == "true" },
+                    set: { value.wrappedValue = $0 ? "True" : "False" }
+                )).labelsHidden()
+            } else if setting.valueType == "Encoding" {
+                Picker(label, selection: value) {
+                    ForEach(Self.codePages, id: \.0) { code, title in Text(title).tag(code) }
+                    if !Self.codePages.contains(where: { $0.0 == setting.value }) {
+                        Text("CP\(setting.value)").tag(setting.value)
+                    }
+                }.labelsHidden().frame(width: 200)
+            } else if let choices = setting.choices, !choices.isEmpty {
+                Picker(label, selection: value) {
+                    ForEach(choices, id: \.self) { choice in Text(choice).tag(choice) }
+                }.labelsHidden().frame(width: 140)
+            } else {
+                if let min = setting.min, let max = setting.max {
+                    Text("\(min)–\(max)").foregroundStyle(.secondary)
+                }
+                TextField(label, text: value).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 85)
+            }
+        }
+    }
+
+    private static let codePages = [
+        ("932", "Shift JIS (CP932)"), ("936", "GBK (CP936)"), ("950", "Big5 (CP950)"),
+        ("949", "UHC (CP949)"), ("65001", "UTF-8"), ("437", "OEM (CP437)"),
+        ("1251", "Windows-1251"), ("1252", "Windows-1252")
+    ]
+
+    private func saveChanges() {
+        guard !saving, invalidSetting == nil else { return }
+        saving = true
+        settingsError = nil
+        Task {
+            defer { saving = false }
+            for setting in vm.engineSettings {
+                guard let value = edits[setting.name] else { continue }
+                do {
+                    try await vm.updateSetting(name: setting.name, value: value)
+                    edits.removeValue(forKey: setting.name)
+                } catch {
+                    selectedTab = 1
+                    settingsError = "\(setting.formatTag) · \(localized(setting.text ?? setting.name)) — \(error.localizedDescription)"
+                    return
+                }
+            }
+            vm.statusMessage = localized("Format settings saved.")
+            dismiss()
         }
     }
 }

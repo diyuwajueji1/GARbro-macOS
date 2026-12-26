@@ -21,6 +21,8 @@ echo "==> [3/4] Assembling standalone GARbro.app bundle..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources/engine"
 cp "$SWIFT_BIN" "$APP_BUNDLE/Contents/MacOS/GARbro"
+# Keep local build paths and symbols in the build tree, outside the signed app.
+strip -S -x "$APP_BUNDLE/Contents/MacOS/GARbro"
 plutil -lint "$ROOT_DIR/MacApp/Resources/"*.lproj/*.strings
 cp -R "$ROOT_DIR/MacApp/Resources/"*.lproj "$APP_BUNDLE/Contents/Resources/"
 cp "$ROOT_DIR/MacApp/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"

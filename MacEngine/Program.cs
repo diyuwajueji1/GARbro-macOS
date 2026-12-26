@@ -3,7 +3,6 @@
 
 using System;
 using System.Diagnostics;
-using System.Linq;
 using System.Text;
 
 namespace GARbro.MacEngine
@@ -16,7 +15,7 @@ namespace GARbro.MacEngine
             Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-            if (args.Contains("--server"))
+            if (args is ["--server"])
             {
                 // Keep stdout strictly clean for NDJSON protocol; route Trace diagnostics to stderr
                 Trace.Listeners.Clear();

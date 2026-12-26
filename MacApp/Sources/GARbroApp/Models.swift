@@ -41,7 +41,13 @@ struct BreadcrumbItem: Codable, Identifiable, Hashable, Sendable {
 }
 
 struct EntryItem: Codable, Identifiable, Hashable, Sendable {
-    var id: String { name }
+    var id: String { selectionKey ?? name }
+    var selectionKey: String? = nil
+    // The ordinal shown beside a duplicate name is not part of its filename.
+    var fileName: String {
+        guard selectionKey != nil else { return displayName }
+        return (name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+    }
     let name: String
     let displayName: String
     let type: String
@@ -53,7 +59,7 @@ struct EntryItem: Codable, Identifiable, Hashable, Sendable {
     let extensionName: String
 
     enum CodingKeys: String, CodingKey {
-        case name, displayName, type, offset, size, unpackedSize, isPacked, isDirectory
+        case name, selectionKey, displayName, type, offset, size, unpackedSize, isPacked, isDirectory
         case extensionName = "extension"
     }
 
@@ -72,6 +78,11 @@ struct EntryItem: Codable, Identifiable, Hashable, Sendable {
                                   offset: -1, size: 0, unpackedSize: 0, isPacked: false,
                                   isDirectory: true, extensionName: "")
     var isParent: Bool { id == Self.parent.id }
+    // Untyped game assets still need content-based detection by the engine.
+    var canConvertMedia: Bool { !isDirectory && type != "script" && type != "archive" }
+    func supportsConversion(audio: Bool) -> Bool {
+        canConvertMedia && type != (audio ? "image" : "audio")
+    }
     var canOpenAsArchive: Bool { !isDirectory && !["image", "audio", "script"].contains(type) }
     var isArchive: Bool { !isDirectory && (type.lowercased() == "archive" || sfSymbol == "archivebox") }
 

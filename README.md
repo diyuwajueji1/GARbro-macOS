@@ -26,9 +26,18 @@ Release builds are ad hoc signed and have not been notarized by Apple. macOS may
 
 WMA decoding requires FFmpeg. GARbro checks `/opt/homebrew/bin/ffmpeg` and `/usr/local/bin/ffmpeg`. For other installations, set `GARBRO_FFMPEG` to the absolute path of the executable.
 
-This branch includes selected formats from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656), including Electron ASAR, HuneX HFA, Entergram PAC, PlayStation TIM and KTX textures. It uses the original GARbro scheme database (v148). Run `garbro-cli formats` to see which handlers your build includes.
+## Format support
 
-The [upstream format list](https://morkt.github.io/GARbro/supported.html) describes the Windows version. On macOS, regression tests cover archive creation and byte-for-byte extraction for XP3, ZIP, RPA, NSA, SAR, YPF and Leaf PAK (LAC and KCAP). Compatibility may vary by game.
+Since [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.0.0), the macOS port has added 52 archive handlers and 36 image decoders from [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656). To try them, download a [build of `main`](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml). The scheme database is still v148.
+
+| Format | Support on macOS |
+| --- | --- |
+| Electron ASAR, HuneX HFA, NEKO WORKs EXFS | Browse and extract. ASAR links and external files are skipped. |
+| Entergram PAC, standalone EVB | Browse and extract. PAC supports non-streaming QuickLZ levels 1 and 3. |
+| Leaf PAK | Read and create `PAK/LAC` and `PAK/KCAP`. Both store filenames without directories. |
+| PlayStation TIM, KTX, YU-RIS YDG | Preview and convert. For PS2 TIM2 images, choose the alpha mode in **Formats & Settings**. |
+
+Run `garbro-cli formats` to see the full list for your build. The [original format list](https://morkt.github.io/GARbro/supported.html) covers the Windows version. Games using the same extension may use different archive layouts.
 
 ## Browsing archives
 
@@ -63,6 +72,7 @@ Use **Formats & Settings** to change filename encodings, JPEG quality and other 
 cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 "$cli" status
+"$cli" formats
 "$cli" settings
 "$cli" formats --type archive --writable
 "$cli" list game.zip --json
@@ -91,6 +101,8 @@ The build requires Xcode Command Line Tools, Swift 5.10 or later, Python 3 and t
 
 The build produces `dist/GARbro.app` and `dist/engine/garbro-cli`. The packaging script mounts the DMG, unpacks the CLI, verifies the signatures and runs both copies of the engine before writing the packages and SHA-256 checksums to `dist/release/`.
 
+The [regression tests](Tests/) use synthetic files. They compare extracted bytes for XP3, ZIP, RPA, NSA, SAR, YPF and both Leaf PAK variants, and check decoded pixels for TIM, TIM2, KTX and YDG.
+
 The macOS sources are in [MacApp](MacApp/) and [MacEngine](MacEngine/). The [original GUI](GUI/) and `GARbro.sln` target Windows.
 
 ## Reporting issues
@@ -100,6 +112,8 @@ Include the game title, archive extension, macOS and GARbro versions, steps to r
 ## License and credits
 
 The macOS port is licensed under [GNU GPL version 2 only](LICENSE) (`GPL-2.0-only`). This port started from [GARbro at `b09ee457`](https://github.com/morkt/GARbro/tree/b09ee4570ccb1daf6ac56710ee8934dc0b8baeb0), © 2014–2020 morkt. See the [original MIT notice](LICENSE-UPSTREAM-MIT) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+The code page initializer and Unity SpVM index reader come from [crskycode’s .NET 10 branch](https://github.com/crskycode/GARbro/tree/5a802fcd16cc418e750031b8decaa5c743e8886e).
 
 Thanks to the original GARbro translators.
 

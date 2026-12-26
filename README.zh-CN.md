@@ -26,9 +26,18 @@ GARbro for macOS 是 [morkt/GARbro](https://github.com/morkt/GARbro) 的非官�
 
 WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmpeg` 和 `/usr/local/bin/ffmpeg`。安装在其他位置时，可通过环境变量 `GARBRO_FFMPEG` 指定可执行文件的绝对路径。
 
-当前分支引入了 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 的部分格式支持，包括 Electron ASAR、HuneX HFA、Entergram PAC、PlayStation TIM 和 KTX 纹理。游戏参数库沿用原版的 v148。运行 `garbro-cli formats` 可以查看当前安装版本支持的格式。
+## 格式支持
 
-[原版格式列表](https://morkt.github.io/GARbro/supported.html)适用于 Windows 版。macOS 版的回归测试覆盖 XP3、ZIP、RPA、NSA、SAR、YPF 和 Leaf PAK（LAC、KCAP），验证打包后提取的文件与原文件逐字节一致。不同游戏对同一格式的实现可能存在差异。
+与 [v1.0.0](https://github.com/diyuwajueji1/GARbro-macOS/releases/tag/v1.0.0) 相比，`main` 分支从 [GARbro-Mod](https://github.com/nanami5270/GARbro-Mod/tree/e5de6d7ce057dae3ad81eacb11824d8df3144656) 引入了 52 个资源包处理器和 36 个图像解码器。可以从 [GitHub Actions](https://github.com/diyuwajueji1/GARbro-macOS/actions/workflows/ci.yml) 下载 `main` 分支的构建产物。两个版本都沿用原版 v148 游戏参数库。
+
+| 格式 | macOS 版支持情况 |
+| --- | --- |
+| Electron ASAR、HuneX HFA、NEKO WORKs EXFS | 可浏览和提取。ASAR 会跳过链接和存放在包外的文件。 |
+| Entergram PAC、独立 EVB 文件 | 可浏览和提取。PAC 支持非流式 QuickLZ 1 级和 3 级压缩。 |
+| Leaf PAK | 可读取和创建 `PAK/LAC`、`PAK/KCAP`。两种格式都只保留文件名，不保留目录层级。 |
+| PlayStation TIM、KTX、YU-RIS YDG | 可预览和转换。PS2 的 TIM2 图片可以在“格式与设置”中调整透明通道。 |
+
+运行 `garbro-cli formats` 可查看当前安装版本的完整列表。[原版格式列表](https://morkt.github.io/GARbro/supported.html)适用于 Windows 版。不同游戏即使使用同一扩展名，资源包结构也可能不同。
 
 ## 浏览资源包
 
@@ -63,6 +72,7 @@ WMA 解码需要另行安装 FFmpeg。程序依次检查 `/opt/homebrew/bin/ffmp
 cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 "$cli" status
+"$cli" formats
 "$cli" settings
 "$cli" formats --type archive --writable
 "$cli" list game.zip --json
@@ -91,6 +101,8 @@ cli=/Applications/GARbro.app/Contents/MacOS/garbro-cli
 
 构建产物为 `dist/GARbro.app` 和 `dist/engine/garbro-cli`。打包脚本会挂载 DMG、解压命令行工具，校验签名并运行两个包中的引擎。通过后，发行包和 SHA-256 校验文件写入 `dist/release/`。
 
+[回归测试](Tests/)使用合成样本，逐字节比对 XP3、ZIP、RPA、NSA、SAR、YPF 和两种 Leaf PAK 资源包打包前后的文件内容，并逐像素检查 TIM、TIM2、KTX 和 YDG 的解码结果。
+
 macOS 版源码位于 [MacApp](MacApp/) 和 [MacEngine](MacEngine/)。[原版图形界面](GUI/)和 `GARbro.sln` 用于 Windows 版构建。
 
 ## 问题反馈
@@ -100,3 +112,5 @@ macOS 版源码位于 [MacApp](MacApp/) 和 [MacEngine](MacEngine/)。[原版图
 ## 许可与致谢
 
 macOS 版基于 [GARbro `b09ee457`](https://github.com/morkt/GARbro/tree/b09ee4570ccb1daf6ac56710ee8934dc0b8baeb0)（© 2014–2020 morkt），采用 [GNU GPL 第 2 版](LICENSE)（`GPL-2.0-only`）。详见[上游 MIT 许可声明](LICENSE-UPSTREAM-MIT)、[第三方声明](THIRD_PARTY_NOTICES.md)及[原版翻译者名单](README.md#license-and-credits)。
+
+代码页初始化和 Unity SpVM 索引读取采用了 [crskycode 的 .NET 10 分支](https://github.com/crskycode/GARbro/tree/5a802fcd16cc418e750031b8decaa5c743e8886e)中的实现。
